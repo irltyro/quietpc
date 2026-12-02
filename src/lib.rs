@@ -1,4 +1,5 @@
 pub mod config;
+pub mod daemon;
 pub mod hardware;
 pub mod ipc;
 pub mod openrgb;
