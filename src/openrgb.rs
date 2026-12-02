@@ -234,10 +234,10 @@ fn is_excluded(name: &str, excluded: &[String]) -> bool {
 }
 
 pub fn find_binary(configured: Option<&Path>) -> Option<PathBuf> {
-    if let Some(path) = configured {
-        if path.is_file() {
-            return Some(path.to_path_buf());
-        }
+    if let Some(path) = configured
+        && path.is_file()
+    {
+        return Some(path.to_path_buf());
     }
     let packaged = PathBuf::from("/usr/bin/openrgb");
     if packaged.is_file() {

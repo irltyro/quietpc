@@ -34,15 +34,17 @@ impl PowerManager {
         if !self.config.enabled {
             return;
         }
-        if self.config.cpu && settings_cpu {
-            if let Err(err) = self.apply_cpu() {
-                self.error = Some(err);
-            }
+        if self.config.cpu
+            && settings_cpu
+            && let Err(err) = self.apply_cpu()
+        {
+            self.error = Some(err);
         }
-        if self.config.gpu && settings_gpu {
-            if let Err(err) = self.apply_gpu() {
-                self.error = Some(err);
-            }
+        if self.config.gpu
+            && settings_gpu
+            && let Err(err) = self.apply_gpu()
+        {
+            self.error = Some(err);
         }
     }
 
@@ -53,10 +55,10 @@ impl PowerManager {
             if self.backup.is_none() {
                 self.backup = Some(PowerBackup::default());
             }
-            if let Some(backup) = &mut self.backup {
-                if backup.ppd_profile.is_none() {
-                    backup.ppd_profile = Some(current);
-                }
+            if let Some(backup) = &mut self.backup
+                && backup.ppd_profile.is_none()
+            {
+                backup.ppd_profile = Some(current);
             }
             set_ppd("power-saver")?;
             log::info!("PPD: профиль power-saver");
@@ -72,10 +74,10 @@ impl PowerManager {
         if self.backup.is_none() {
             self.backup = Some(PowerBackup::default());
         }
-        if let Some(backup) = &mut self.backup {
-            if backup.governor.is_none() {
-                backup.governor = Some(governor);
-            }
+        if let Some(backup) = &mut self.backup
+            && backup.governor.is_none()
+        {
+            backup.governor = Some(governor);
         }
         for cpu in cpu_indices(&self.sysfs) {
             let path = format!("/sys/devices/system/cpu/cpu{cpu}/cpufreq/scaling_governor");
@@ -103,10 +105,10 @@ impl PowerManager {
         if self.backup.is_none() {
             self.backup = Some(PowerBackup::default());
         }
-        if let Some(backup) = &mut self.backup {
-            if backup.gpu_level.is_none() {
-                backup.gpu_level = Some(current);
-            }
+        if let Some(backup) = &mut self.backup
+            && backup.gpu_level.is_none()
+        {
+            backup.gpu_level = Some(current);
         }
         self.sysfs
             .write_string(&path, "low")
@@ -119,13 +121,13 @@ impl PowerManager {
         let Some(backup) = self.backup.clone() else {
             return;
         };
-        if let Some(profile) = backup.ppd_profile {
-            if ppd_available() {
-                if let Err(err) = set_ppd(&profile) {
-                    self.error = Some(err);
-                } else {
-                    log::info!("PPD: восстановлен профиль {profile}");
-                }
+        if let Some(profile) = backup.ppd_profile
+            && ppd_available()
+        {
+            if let Err(err) = set_ppd(&profile) {
+                self.error = Some(err);
+            } else {
+                log::info!("PPD: восстановлен профиль {profile}");
             }
         }
         if let Some(governor) = backup.governor {
@@ -136,12 +138,11 @@ impl PowerManager {
                 }
             }
         }
-        if let Some(level) = backup.gpu_level {
-            if let Some(path) = gpu_level_path(&self.sysfs) {
-                if let Err(err) = self.sysfs.write_string(&path, &level) {
-                    self.error = Some(err.to_string());
-                }
-            }
+        if let Some(level) = backup.gpu_level
+            && let Some(path) = gpu_level_path(&self.sysfs)
+            && let Err(err) = self.sysfs.write_string(&path, &level)
+        {
+            self.error = Some(err.to_string());
         }
         self.backup = None;
     }

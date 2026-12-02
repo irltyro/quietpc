@@ -291,12 +291,13 @@ impl FanManager {
 
         if cpu_hot || gpu_hot {
             for channel in &mut self.channels {
-                if channel.enabled && channel.role != FanRole::Ignore && !channel.released {
-                    if let Err(err) =
+                if channel.enabled
+                    && channel.role != FanRole::Ignore
+                    && !channel.released
+                    && let Err(err) =
                         write_pwm(&self.sysfs, channel, 255, self.config.allow_gpu_zero)
-                    {
-                        self.last_error = Some(err);
-                    }
+                {
+                    self.last_error = Some(err);
                 }
             }
         }
@@ -364,12 +365,12 @@ fn write_pwm(
 
     match sysfs.read_u32(&enable_path) {
         Ok(enable) => {
-            if enable != 1 {
-                if let Err(err) = sysfs.write_string(&enable_path, "1") {
-                    channel.available = false;
-                    log::warn!("{}: не удалось включить ручной режим: {err}", channel.id);
-                    return Err(format!("{}: {err}", channel.id));
-                }
+            if enable != 1
+                && let Err(err) = sysfs.write_string(&enable_path, "1")
+            {
+                channel.available = false;
+                log::warn!("{}: не удалось включить ручной режим: {err}", channel.id);
+                return Err(format!("{}: {err}", channel.id));
             }
         }
         Err(_) => {
@@ -383,12 +384,12 @@ fn write_pwm(
     // duty cycle would never pick up a newly requested PWM/DC mode.
     apply_mode(sysfs, channel);
 
-    if let Ok(current) = sysfs.read_u32(&pwm_path) {
-        if current.min(255) as u8 == target {
-            channel.last_pwm = Some(target);
-            channel.last_target = Some(target);
-            return Ok(());
-        }
+    if let Ok(current) = sysfs.read_u32(&pwm_path)
+        && current.min(255) as u8 == target
+    {
+        channel.last_pwm = Some(target);
+        channel.last_target = Some(target);
+        return Ok(());
     }
 
     if let Err(err) = sysfs.write_u32(&pwm_path, target as u32) {
@@ -512,15 +513,15 @@ fn restore_point(
             channel.id
         );
     }
-    if let Some(pwm) = pwm {
-        if let Err(err) = sysfs.write_u32(&channel.pwm_path(""), pwm) {
-            log::warn!("{}: восстановление pwm: {err}", channel.id);
-        }
+    if let Some(pwm) = pwm
+        && let Err(err) = sysfs.write_u32(&channel.pwm_path(""), pwm)
+    {
+        log::warn!("{}: восстановление pwm: {err}", channel.id);
     }
-    if let (Some(mode), true) = (mode, channel.mode_supported) {
-        if let Err(err) = sysfs.write_u32(&channel.pwm_path("_mode"), mode) {
-            log::warn!("{}: восстановление pwm_mode: {err}", channel.id);
-        }
+    if let (Some(mode), true) = (mode, channel.mode_supported)
+        && let Err(err) = sysfs.write_u32(&channel.pwm_path("_mode"), mode)
+    {
+        log::warn!("{}: восстановление pwm_mode: {err}", channel.id);
     }
     if let Err(err) = sysfs.write_string(&enable_path, &enable.to_string()) {
         log::warn!("{}: восстановление pwm_enable: {err}", channel.id);
@@ -987,10 +988,10 @@ pub fn ramp(
     if target < last {
         // Do not hunt around the setpoint: wait until the temperature has
         // clearly fallen before lowering the fan.
-        if let Some(prev_temp) = last_temp {
-            if temp > prev_temp - hysteresis_c {
-                return last;
-            }
+        if let Some(prev_temp) = last_temp
+            && temp > prev_temp - hysteresis_c
+        {
+            return last;
         }
         return last.saturating_sub(step.max(1)).max(target);
     }
