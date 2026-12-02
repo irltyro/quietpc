@@ -190,7 +190,7 @@ impl Controller {
         self.active = true;
 
         if self.config.fans.enabled {
-            if self.fans.channels().is_empty() && self.config.fans.probe_modules {
+            if self.config.fans.probe_modules && self.fans.needs_module_probe() {
                 self.fans.probe_modules();
             }
             self.temps = self.fans.read_temps();

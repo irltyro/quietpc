@@ -98,6 +98,28 @@ fn activation_claims_fans_and_restore_puts_them_back() {
 }
 
 #[test]
+fn gpu_only_tree_still_requests_motherboard_probe() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let hwmon = dir.path().join("sys/class/hwmon/hwmon0");
+    fs::create_dir_all(&hwmon).expect("create hwmon");
+    fs::write(hwmon.join("name"), "amdgpu\n").expect("name");
+    fs::write(hwmon.join("pwm1"), "80").expect("pwm1");
+    fs::write(hwmon.join("pwm1_enable"), "2").expect("pwm1_enable");
+    fs::write(hwmon.join("fan1_input"), "0").expect("fan1");
+
+    let fans = FanManager::new(
+        Sysfs::with_root(dir.path()),
+        &FansConfig::default(),
+        &Settings::default(),
+        false,
+    );
+
+    assert_eq!(fans.channels().len(), 1);
+    // The daemon must try it87/nct6775 even though amdgpu exposed a fan.
+    assert!(fans.needs_module_probe());
+}
+
+#[test]
 fn emergency_temperature_spins_every_fan_up() {
     let fake = FakeHwmon::new();
     let mut fans = FanManager::new(

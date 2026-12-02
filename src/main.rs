@@ -316,10 +316,8 @@ fn probe(config: &Config, load: bool, rgb: bool) -> Result<()> {
     );
 
     let settings = Settings::default();
-    let mut fans = FanManager::new(sysfs.clone(), &config.fans, &settings, load);
-    if load && fans.channels().is_empty() {
-        fans.probe_modules();
-    }
+    // With --load the constructor already probes missing motherboard drivers.
+    let fans = FanManager::new(sysfs.clone(), &config.fans, &settings, load);
     println!();
     println!("Каналы вентиляторов ({}):", fans.channels().len());
     for channel in fans.channels() {

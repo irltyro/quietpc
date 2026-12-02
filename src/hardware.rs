@@ -91,7 +91,7 @@ impl FanManager {
             last_error: None,
         };
         manager.rediscover();
-        if manager.channels.is_empty() && allow_probe {
+        if allow_probe && manager.needs_module_probe() {
             manager.probe_modules();
         }
         manager
@@ -99,6 +99,16 @@ impl FanManager {
 
     pub fn channels(&self) -> &[FanChannel] {
         &self.channels
+    }
+
+    /// True when only GPU channels (or nothing) were found. On desktops this
+    /// usually means the Super I/O driver is missing, so loading it87/nct6775
+    /// is still worth a try even though amdgpu already provides a PWM channel.
+    pub fn needs_module_probe(&self) -> bool {
+        !self
+            .channels
+            .iter()
+            .any(|channel| channel.hwmon_name != "amdgpu")
     }
 
     pub fn loaded_modules(&self) -> &[String] {
