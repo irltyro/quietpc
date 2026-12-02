@@ -80,7 +80,7 @@ then:
 ```bash
 sha256sum -c quietpc-*.tar.gz.sha256
 tar xf quietpc-*.tar.gz
-cd quietpc-*
+cd quietpc-*/
 sudo ./scripts/install.sh --no-build
 ```
 
