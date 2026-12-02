@@ -1,120 +1,166 @@
 # QuietPC
 
-Супер-тихий режим для Linux-десктопа: одним действием выключает RGB, переводит
-вентиляторы на тихие кривые и включает энергосбережение CPU/GPU. Выключение
-режима возвращает заводские настройки.
+**English** · [Русский](README.ru.md)
 
-Проверено на CachyOS (Arch-based), Ryzen 5 5600 + RX 6700 XT, плата JGINYUE
-B450M-TI/ARGB. Должно работать на любом дистрибутиве с systemd, hwmon и
-OpenRGB; путь к бинарнику OpenRGB настраивается.
+![QuietPC banner](docs/assets/banner.png)
 
-## Что делает режим
+[![CI](https://github.com/irltyro/quietpc/actions/workflows/ci.yml/badge.svg)](https://github.com/irltyro/quietpc/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/irltyro/quietpc?display_name=tag)](https://github.com/irltyro/quietpc/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](Cargo.toml)
+[![Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg)](#requirements)
 
-| Подсистема | Включение режима | Выключение режима |
+QuietPC turns a noisy Linux desktop into a quiet one with a single switch:
+it turns RGB off, applies gentle fan curves and enables CPU/GPU power saving.
+Switching the mode off restores the factory state.
+
+Tested on CachyOS (Arch-based), Ryzen 5 5600 + RX 6700 XT and a JGINYUE
+B450M-TI/ARGB motherboard. It should work on any distribution with systemd,
+hwmon and OpenRGB; the OpenRGB binary path is configurable.
+
+## Why
+
+- **One switch instead of five apps.** RGB, fans and power saving change
+  together; one command (or a TUI key) restores everything.
+- **Safety before silence.** The CPU fan never stops, emergency temperatures
+  force full speed, and original PWM settings are always saved first.
+- **Root daemon, unprivileged UI.** The TUI/CLI talks to the daemon over a
+  local Unix socket; day-to-day use does not need `sudo`.
+- **No cloud, no telemetry.** Only local sysfs, OpenRGB and standard
+  power-management interfaces.
+
+## What the mode does
+
+| Subsystem | Enable quiet mode | Disable quiet mode |
 |---|---|---|
-| RGB | Сохраняет профиль `quietpc-before`, переводит все устройства в чёрный цвет | Загружает сохранённый профиль |
-| Вентиляторы | Захватывает PWM, при необходимости переключает канал в DC/PWM, применяет тихие кривые с гистерезисом | Возвращает исходные `pwm_enable`, PWM и `pwm_mode` |
-| CPU | PPD `power-saver`, иначе governor `powersave` | Возвращает исходный профиль/governor |
-| GPU | AMD `power_dpm_force_performance_level=low` | Возвращает исходный уровень |
+| RGB | Saves the `quietpc-before` profile, sets devices to black | Restores the saved profile |
+| Fans | Captures PWM, switches a channel to DC/PWM if needed, applies quiet curves with hysteresis | Restores original `pwm_enable`, PWM and `pwm_mode` |
+| CPU | PPD `power-saver`, otherwise governor `powersave` | Restores the original profile/governor |
+| GPU | AMD `power_dpm_force_performance_level=low` | Restores the original level |
 
-Всё это делает root-демон. Пользовательский TUI/CLI общается с ним через
-Unix-сокет `/run/quietpc/control.sock`, поэтому не требует `sudo`.
+All of this is done by a root daemon. The user-facing TUI/CLI talks to it over
+the Unix socket `/run/quietpc/control.sock`, so it does not need `sudo`.
 
-## Безопасность важнее тишины
+## Safety first
 
-- CPU-вентилятор **никогда** не останавливается: минимум 20 % (по умолчанию 30 %).
-- 90 °C CPU или 100 °C GPU → все вентиляторы на 100 %.
-- 95 °C CPU или 105 °C GPU два тика подряд → управление возвращается прошивке.
-- Исходные значения PWM, `pwm_enable` и `pwm_mode` сохраняются до включения
-  режима и восстанавливаются при выключении, остановке сервиса, SIGTERM и
-  перезагрузке (через `boot_id`).
-- CPU-канал никогда не переводится в DC-режим: 3-контактный вентилятор может
-  остановиться на низкой скважности. DC доступен только корпусным каналам.
-- Если OpenRGB GUI/сервер уже запущен, при включении тихого режима он
-  автоматически закрывается (SIGTERM, затем SIGKILL) — пользователю не нужно
-  выходить из него вручную. Отключается через `[rgb] kill_running = false`.
-- Демон не блокирует сон и гибернацию.
+- The CPU fan **never** stops: 20 % minimum by default (30 % in the example
+  config).
+- 90 °C CPU or 100 °C GPU → all fans at 100 %.
+- 95 °C CPU or 105 °C GPU for two consecutive ticks → control returns to the
+  firmware.
+- Original PWM, `pwm_enable` and `pwm_mode` values are captured before the
+  first write and restored on disable, service stop, SIGTERM and reboot
+  (tracked with `boot_id`).
+- The CPU channel is never switched to DC mode: a 3-pin fan can stop at low
+  duty cycle. DC is available only for case channels.
+- If an OpenRGB GUI/server is already running, enabling quiet mode closes it
+  automatically (SIGTERM, then SIGKILL after 3 s). Disable this with
+  `[rgb] kill_running = false`.
+- The daemon does not block suspend or hibernation.
 
-Подробности и аварийное восстановление: [docs/SAFETY.md](docs/SAFETY.md).
+A full threat model and recovery guide: [docs/SAFETY.md](docs/SAFETY.md)
+(Russian).
 
-## Требования
+## Requirements
 
-- Linux с systemd, ядро с `hwmon` и `cpufreq`;
-- Rust 1.85+ и cargo (только для сборки из исходников);
-- OpenRGB для управления подсветкой;
-- `power-profiles-daemon` желателен, но не обязателен;
-- root-права для установки и работы демона.
+- Linux with systemd, a kernel with `hwmon` and `cpufreq`;
+- Rust 1.85+ and cargo (only when building from source);
+- OpenRGB for RGB control;
+- `power-profiles-daemon` is recommended but optional;
+- root access to install and run the daemon.
 
-## Установка
+## Installation
+
+### From a release (no Rust toolchain)
+
+Download the archive for `x86_64-unknown-linux-gnu` from
+[Releases](https://github.com/irltyro/quietpc/releases), verify the checksum,
+then:
 
 ```bash
-git clone <repo-url> quietpc
+sha256sum -c quietpc-*.tar.gz.sha256
+tar xf quietpc-*.tar.gz
+cd quietpc-*
+sudo ./scripts/install.sh --no-build
+```
+
+`install.sh` finds the prebuilt `quietpc` binary next to the script. You can
+also pass an explicit path:
+
+```bash
+sudo ./scripts/install.sh --bin /path/to/quietpc
+```
+
+The installer:
+
+1. installs the binary to `/usr/local/bin/quietpc`;
+2. creates `/etc/quietpc/config.toml` with the UID/GID of `SUDO_USER`;
+3. installs and starts `quietpc.service`;
+4. adds `options it87 ignore_resource_conflict=1` to `/etc/modprobe.d` if
+   no such option exists yet (it does not enable module autoloading);
+5. installs the desktop entry, icon, README and documentation.
+
+Useful options: `--user NAME`, `--bin PATH`, `--no-build`, `--no-enable`,
+`--no-desktop`. An existing config is never overwritten.
+
+### From source
+
+```bash
+git clone https://github.com/irltyro/quietpc.git
 cd quietpc
 sudo ./scripts/install.sh
 ```
 
-Установщик:
+You do not need to close OpenRGB manually before the first activation. If a
+GUI or server is running, QuietPC closes it automatically and writes this to
+the log; disable this with `[rgb] kill_running = false`.
 
-1. собирает release-бинарник;
-2. ставит его в `/usr/local/bin/quietpc`;
-3. создаёт `/etc/quietpc/config.toml` с UID/GID пользователя из `SUDO_USER`;
-4. ставит и запускает `quietpc.service`;
-5. добавляет `options it87 ignore_resource_conflict=1` в `/etc/modprobe.d`,
-   если параметр ещё нигде не задан (автозагрузку модуля не включает);
-6. ставит ярлык приложения и документацию.
-
-Полезные опции: `--user ИМЯ`, `--no-build`, `--no-enable`, `--no-desktop`.
-Если конфиг уже существует, он не перезаписывается.
-
-Перед первым включением режима закройте OpenRGB GUI — иначе демон не станет
-трогать подсветку и запишет предупреждение в лог.
-
-## Быстрый старт
+## Quick start
 
 ```bash
-quietpc doctor          # проверки: сервис, hwmon, OpenRGB, конфликты
-quietpc tui             # интерактивное меню
-quietpc on --wait       # включить и дождаться применения
-quietpc status          # состояние
-quietpc off --wait      # вернуть заводские настройки
+quietpc doctor          # service, hwmon, OpenRGB, conflicts
+quietpc tui             # interactive menu
+quietpc on --wait       # enable and wait for completion
+quietpc status          # current state
+quietpc off --wait      # restore factory settings
 ```
 
-`quietpc toggle --wait` переключает режим. `quietpc status --json` печатает
-полный снимок состояния для скриптов.
+`quietpc toggle --wait` flips the mode. `quietpc status --json` prints the
+full snapshot for scripts. Human-readable output is colored only on a
+terminal; `NO_COLOR=1` and redirection produce clean text.
 
 ### TUI
 
-Запуск: `quietpc tui` или ярлык QuietPC. Интерфейс на русском, управление
-клавиатурой (мышь поддерживается в меню).
+Start with `quietpc tui` or the QuietPC desktop entry. The interface is in
+Russian and keyboard-driven (the main menu also supports the mouse).
 
-- Главное меню: `↑`/`↓`, `Enter`, `r` — включить, `o` — выключить, `q` — выход.
-- Вентиляторы: `Space` — вкл/выкл канал, `r` — роль (CPU/GPU/Case/Ignore),
-  `p` — пресет (Silent/Balanced/Performance), `m` — режим канала
-  (авто/PWM/DC), `+`/`-` — минимальный PWM, `t` — тест 100 % на 3 секунды,
-  `s` — сохранить настройки.
-- RGB: `Space` — исключить устройство, `b` — сохранить базовый профиль,
-  `s` — сохранить.
-- Питание: `Space` — переключить CPU/GPU, `s` — сохранить.
-- `?` — помощь, `Esc` — назад, `Ctrl+C` — выход.
+- Main menu: `↑`/`↓`, `Enter`; `r` enables, `o` disables, `q` quits.
+- Fans: `Space` toggles a channel, `r` cycles the role (CPU/GPU/Case/Ignore),
+  `p` cycles the preset (Silent/Balanced/Performance), `m` cycles the channel
+  mode (auto/PWM/DC), `+`/`-` adjust the minimum PWM, `t` tests 100 % for
+  3 seconds, `s` saves.
+- RGB: `Space` excludes a device, `b` saves the baseline profile, `s` saves.
+- Power: `Space` toggles CPU/GPU power saving, `s` saves.
+- `?` opens help, `Esc` goes back (or `q` in submenus), `Ctrl+C` quits.
 
-## Конфигурация
+## Configuration
 
-Файл: `/etc/quietpc/config.toml` (пример —
-[packaging/config.toml.example](packaging/config.toml.example)). После правок:
+File: `/etc/quietpc/config.toml` (example:
+[packaging/config.toml.example](packaging/config.toml.example)). After edits:
 
 ```bash
 sudo systemctl restart quietpc
 ```
 
-Ключевые параметры:
+Key settings:
 
 ```toml
 [fans]
-cpu_min_pwm = 76        # ~30 %, ниже 20 % не опускается
+cpu_min_pwm = 76        # ~30 %, never below 20 %
 case_min_pwm = 64       # ~25 %
 gpu_min_pwm = 51        # ~20 %
-allow_gpu_zero = true   # GPU может стоять при <= 45 °C
-ramp_step = 16          # плавность, ~6 % за тик
+allow_gpu_zero = true   # GPU may stop at <= 45 °C
+ramp_step = 16          # smooth ramp, ~6 % per tick
 hysteresis_c = 3.0
 emergency_cpu_c = 90.0
 release_cpu_c = 95.0
@@ -122,92 +168,101 @@ release_cpu_c = 95.0
 [rgb]
 binary = "/usr/bin/openrgb"
 baseline_profile = "quietpc-before"
-kill_running = true      # закрыть запущенный OpenRGB перед включением
-exclude = ["Keyboard"]  # подстроки имён, регистр не важен
+kill_running = true      # close a running OpenRGB before enabling
+exclude = ["Keyboard"]  # case-insensitive name substrings
 ```
 
-Пользовательские настройки из TUI (роли каналов, пресеты, исключения RGB)
-хранятся отдельно в `/var/lib/quietpc/settings.json` и переживают перезапуск
-демона.
+Settings made in the TUI (channel roles, presets, RGB exclusions) are stored
+separately in `/var/lib/quietpc/settings.json` and survive daemon restarts.
 
-## Как это устроено
+## How it works
 
+```mermaid
+flowchart LR
+  U[User] -->|no sudo| C[quietpc CLI / TUI]
+  C -->|JSON lines over Unix socket<br/>SO_PEERCRED| D[quietpc daemon<br/>root + systemd]
+  D --> H[/sys/class/hwmon/]
+  D --> O[OpenRGB CLI]
+  D --> P[PPD / cpufreq / amdgpu]
+  D --> S[(state.json<br/>settings.json)]
 ```
-quietpc tui / quietpc on|off|status
-            │ JSON-строки через Unix-сокет (SO_PEERCRED)
-            ▼
-     quietpc daemon (root, systemd)
-       ├── hwmon: /sys/class/hwmon (it87/nct6775/amdgpu)
-       ├── OpenRGB CLI: профили, чёрный цвет, таймауты
-       └── PPD / cpufreq / amdgpu power_dpm
+
+- The daemon polls temperatures and applies curves periodically.
+- OpenRGB runs as short-lived processes with a timeout: a hung JGINYUE
+  controller cannot block the main loop.
+- State (`state.json`) is tied to `boot_id`: after a reboot, settings from the
+  previous boot are not applied; BIOS is the safe baseline.
+- The socket is `0660` and owned by `allowed_uid:allowed_gid`; other UIDs are
+  rejected.
+
+More details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (Russian).
+
+## Limitations
+
+- Do not run `fancontrol`, `coolercontrol`, TLP/tuned and QuietPC on the same
+  channels. `quietpc doctor` warns about active conflicts.
+- On some boards `it87` conflicts with ACPI; `ignore_resource_conflict=1`
+  helps (the installer adds it). If channels still do not appear, configure
+  the fans in BIOS.
+- Laptop EC fans often do not expose PWM through hwmon; such channels stay
+  under firmware control.
+- If a 3-pin case fan does not react to PWM, switch its channel to DC:
+  Fans screen → `m` (auto → PWM → DC) → `t` to test → `s`. Channels without
+  `pwmN_mode` support PWM only. DC is intentionally forbidden for the CPU
+  channel.
+- OpenRGB must support your board/controller. Check with
+  `quietpc probe --rgb`.
+- The mode does not change CPU/GPU power limits and does not touch coolers
+  that hwmon does not expose.
+- Suspend/hibernation are not blocked; after resume the daemon keeps applying
+  curves to the same channels.
+
+## Troubleshooting
+
+```bash
+quietpc probe                # hwmon, temperatures, channels (read-only)
+sudo quietpc probe --load    # try loading it87/nct6775
+quietpc doctor               # conflicts, permissions, service
+journalctl -u quietpc -f     # daemon log
 ```
 
-- Демон опрашивает температуры и применяет кривые раз в 2 секунды.
-- OpenRGB вызывается отдельными короткими процессами с таймаутом: зависший
-  JGINYUE-контроллер не блокирует основной цикл.
-- Состояние (`state.json`) привязано к `boot_id`: после ребута настройки
-  прошлой загрузки не применяются, безопасной базой считается BIOS.
-- Сокет имеет права `0660` и владельца `allowed_uid:allowed_gid`; чужие UID
-  получают отказ.
+If the first probe shows `role=cpu` on a channel with `0 rpm`, the daemon will
+move the CPU role to the only spinning non-GPU channel on startup. You can
+inspect and change roles in the TUI with `r`.
 
-Подробнее: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
-## Конфликты и ограничения
-
-- Не запускайте одновременно `fancontrol`, `coolercontrol`, TLP/tuned и
-  QuietPC на одних и тех же каналах. `quietpc doctor` предупреждает.
-- На некоторых платах `it87` конфликтует с ACPI; помогает
-  `ignore_resource_conflict=1` (уже добавляется установщиком). Если каналы
-  так и не появились — настройте вентиляторы в BIOS.
-- Ноутбучные EC-вентиляторы часто не отдают PWM через hwmon; такие каналы
-  останутся под управлением прошивки.
-- Если 3-контактный корпусной вентилятор не реагирует на PWM, переключите его
-  канал в DC: экран «Вентиляторы» → `m` (авто → PWM → DC) → `t` для проверки →
-  `s`. Каналы без `pwmN_mode` в hwmon поддерживают только PWM. Для CPU-канала
-  DC намеренно запрещён.
-- OpenRGB должен поддерживать вашу плату/контроллер. Список:
-  `quietpc probe --rgb` (закрыв GUI).
-- Режим не меняет лимиты мощности CPU/GPU и не трогает кулеры, которых нет
-  в hwmon.
-- Сон/гибернация не блокируются; после пробуждения демон продолжает
-  применять кривые к тем же каналам.
-
-## Разработка
+## Development
 
 ```bash
 cargo check --all-targets
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
-cargo run -- probe          # только чтение, без root
-cargo run -- probe --rgb    # запускает OpenRGB, закройте GUI
+
+cargo run -- probe          # read-only, no root
+cargo run -- probe --rgb    # starts OpenRGB; close the GUI first
 ```
 
-Тесты не трогают железо: `tests/fake_sysfs.rs` строит временное дерево hwmon.
-Если `/tmp` переполнен, задайте `TMPDIR` на обычный диск.
+Tests never touch real hardware: `tests/fake_sysfs.rs` builds a temporary
+hwmon tree. If `/tmp` is a small tmpfs, point `TMPDIR` at a real disk.
 
-Диагностика на реальной машине:
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) for the
+invariants that must not be broken. Internal docs are in Russian.
+
+## Security
+
+QuietPC runs a root daemon that writes to hwmon. Please report vulnerabilities
+privately using [SECURITY.md](SECURITY.md) or GitHub Security Advisories, not in
+a public issue.
+
+## Uninstall
 
 ```bash
-quietpc probe          # hwmon, температуры, каналы
-sudo quietpc probe --load   # попробовать загрузить it87/nct6775
-quietpc doctor
-journalctl -u quietpc -f
+sudo ./scripts/uninstall.sh           # keeps config and state
+sudo ./scripts/uninstall.sh --purge   # removes everything
 ```
 
-Если `probe` показывает `role=cpu` у канала с `0 rpm`, а другой канал крутится,
-демон при старте автоматически перенесёт CPU-роль на единственный вращающийся
-канал. Проверить и поправить роли можно в TUI клавишей `r`.
+Stopping the service restores fans, RGB and power settings.
 
-## Удаление
+## License
 
-```bash
-sudo ./scripts/uninstall.sh           # конфиг и состояние сохраняются
-sudo ./scripts/uninstall.sh --purge   # удалить всё
-```
-
-Остановка сервиса возвращает вентиляторы, RGB и питание в исходное состояние.
-
-## Лицензия
-
-MIT, см. [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

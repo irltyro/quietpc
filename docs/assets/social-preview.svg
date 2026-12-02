@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title">
+  <title id="title">QuietPC — super quiet mode for Linux</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="0.6" stop-color="#0e1626"/>
+      <stop offset="1" stop-color="#0a101c"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.18" r="0.65">
+      <stop offset="0" stop-color="#0891b2" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#0891b2" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="blade" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#67e8f9"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a5f3fc"/>
+      <stop offset="1" stop-color="#06b6d4"/>
+    </linearGradient>
+    <g id="mark" transform="translate(512 54) scale(0.5)">
+      <rect x="8" y="8" width="496" height="496" rx="112" fill="#111827"/>
+      <rect x="8.5" y="8.5" width="495" height="495" rx="111.5" fill="none" stroke="#1f2b3d"/>
+      <circle cx="256" cy="256" r="170" fill="none" stroke="url(#ring)" stroke-width="24"
+              stroke-linecap="round" stroke-dasharray="1000 68" transform="rotate(-90 256 256)"/>
+      <line x1="256" y1="142" x2="256" y2="232" stroke="url(#ring)" stroke-width="24" stroke-linecap="round"/>
+      <g fill="url(#blade)">
+        <path d="M256 246 C 288 232 326 240 344 268 C 322 290 284 290 256 268 Z"/>
+        <path d="M256 246 C 288 232 326 240 344 268 C 322 290 284 290 256 268 Z" transform="rotate(72 256 256)"/>
+        <path d="M256 246 C 288 232 326 240 344 268 C 322 290 284 290 256 268 Z" transform="rotate(144 256 256)"/>
+        <path d="M256 246 C 288 232 326 240 344 268 C 322 290 284 290 256 268 Z" transform="rotate(216 256 256)"/>
+        <path d="M256 246 C 288 232 326 240 344 268 C 322 290 284 290 256 268 Z" transform="rotate(288 256 256)"/>
+      </g>
+      <circle cx="256" cy="256" r="26" fill="#0b1220"/>
+      <circle cx="256" cy="256" r="14" fill="#e0f2fe"/>
+    </g>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#glow)"/>
+
+  <use href="#mark"/>
+  <text x="640" y="410" text-anchor="middle" font-family="Inter, 'Segoe UI', 'DejaVu Sans', sans-serif"
+        font-size="96" font-weight="700" fill="#f8fafc" letter-spacing="-2">QuietPC</text>
+  <text x="640" y="470" text-anchor="middle" font-family="Inter, 'Segoe UI', 'DejaVu Sans', sans-serif"
+        font-size="30" fill="#94a3b8">RGB off · quiet fans · power saving</text>
+  <text x="640" y="530" text-anchor="middle" font-family="Inter, 'Segoe UI', 'DejaVu Sans', sans-serif"
+        font-size="24" fill="#67e8f9">One switch. A silent Linux desktop.</text>
+</svg>
