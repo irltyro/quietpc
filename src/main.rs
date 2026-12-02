@@ -274,7 +274,7 @@ fn probe(config: &Config, load: bool, rgb: bool) -> Result<()> {
     let sysfs = Sysfs::new();
     println!("QuietPC probe");
     println!("  kernel boot_id: {}", boot_id());
-    println!("  config: {:?}", config.daemon.socket_path);
+    println!("  сокет: {}", config.daemon.socket_path.display());
     println!();
     println!("hwmon:");
     for path in sysfs.hwmon_paths() {
