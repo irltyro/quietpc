@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::config::Settings;
+use crate::config::{FanMode, Settings};
 use crate::hardware::Temps;
 use crate::state::FanOriginal;
 
@@ -15,8 +15,20 @@ pub enum Request {
     Off,
     Toggle,
     Probe,
-    SetSettings { settings: Settings },
-    TestFan { id: String },
+    SetSettings {
+        settings: Settings,
+    },
+    TestFan {
+        id: String,
+        /// Duty cycle to test with, 0..=255. Defaults to full speed.
+        #[serde(default)]
+        duty: Option<u8>,
+        /// Mode to test with. Defaults to the channel's configured mode.
+        #[serde(default)]
+        mode: Option<FanMode>,
+        #[serde(default)]
+        seconds: Option<u64>,
+    },
     SaveRgbBaseline,
     Shutdown,
 }
@@ -95,8 +107,13 @@ pub struct ChannelSnapshot {
     pub temp_c: Option<f32>,
     pub available: bool,
     pub released: bool,
+    /// Configured control mode: "авто", "pwm" or "dc".
+    pub mode: String,
+    /// Live `pwmN_mode` value (0 = DC, 1 = PWM), if the channel exposes it.
+    pub mode_value: Option<u8>,
     pub original_enable: Option<u8>,
     pub original_pwm: Option<u8>,
+    pub original_mode: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

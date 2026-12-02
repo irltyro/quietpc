@@ -242,6 +242,9 @@ pub struct ChannelSetting {
     pub max_pwm: u8,
     pub preset: CurvePreset,
     pub temp: TempSource,
+    /// How the fan is driven: PWM (4-pin) or DC voltage (3-pin).
+    /// `Auto` keeps the mode the firmware configured at boot.
+    pub mode: FanMode,
 }
 
 impl Default for ChannelSetting {
@@ -253,6 +256,7 @@ impl Default for ChannelSetting {
             max_pwm: 255,
             preset: CurvePreset::Silent,
             temp: TempSource::Auto,
+            mode: FanMode::Auto,
         }
     }
 }
@@ -282,6 +286,50 @@ impl FanRole {
             Self::Case => Self::Gpu,
             Self::Gpu => Self::Ignore,
             Self::Ignore => Self::Cpu,
+        }
+    }
+}
+
+/// How the Super I/O drives a fan header.
+///
+/// 4-pin fans are controlled by a PWM signal (`pwmN_mode=1`), 3-pin fans by
+/// changing the supply voltage (`pwmN_mode=0`). Not every channel exposes the
+/// mode register: on NCT6793D only `pwm1` does, the others are always PWM.
+///
+/// `Auto` is the default and writes nothing, so the mode chosen by the BIOS is
+/// preserved. Pick `Dc` only for a header with a 3-pin fan that ignores PWM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FanMode {
+    #[default]
+    Auto,
+    Pwm,
+    Dc,
+}
+
+impl FanMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "авто",
+            Self::Pwm => "pwm",
+            Self::Dc => "dc",
+        }
+    }
+
+    pub fn cycle(self) -> Self {
+        match self {
+            Self::Auto => Self::Pwm,
+            Self::Pwm => Self::Dc,
+            Self::Dc => Self::Auto,
+        }
+    }
+
+    /// Value to write to `pwmN_mode`; `None` means "leave firmware alone".
+    pub fn sysfs_value(self) -> Option<u8> {
+        match self {
+            Self::Auto => None,
+            Self::Pwm => Some(1),
+            Self::Dc => Some(0),
         }
     }
 }

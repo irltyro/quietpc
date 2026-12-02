@@ -80,7 +80,10 @@ GPU-канала не блокирует эту попытку.
 - `id = "<hwmon name>:pwmN"` (при коллизии — `#2`);
 - роль: `amdgpu` → GPU, первый остальной канал → CPU, дальше Case;
 - канал активен, если есть `fanN_input` и роль не Ignore;
-- имя берётся из `pwmN_label` / `fanN_label`.
+- имя берётся из `pwmN_label` / `fanN_label`;
+- `mode_supported` — есть ли `pwmN_mode` (не все каналы NCT/IT87 умеют DC);
+- `mode` — пользовательский выбор: авто (не трогать режим прошивки), PWM или
+  DC. Для роли CPU DC запрещён.
 
 **Кривые.** Пресеты Silent/Balanced/Performance заданы точками
 (температура °C → процент). Между точками — линейная интерполяция, затем
@@ -95,13 +98,15 @@ GPU-канала не блокирует эту попытку.
 3. для каждого канала выбирается температура (Auto/CPU/GPU/Board);
 4. `ramp()` ограничивает шаг и не снижает обороты при недостаточном падении
    температуры (гистерезис);
-5. `write_pwm()` включает ручной режим (`pwm_enable=1`), пишет PWM, обновляет
+5. `write_pwm()` включает ручной режим (`pwm_enable=1`), при необходимости
+   переключает `pwmN_mode` (PWM/DC), пишет PWM, обновляет
    `last_pwm/last_target`.
 
-**Восстановление.** Исходные значения захватываются до первой записи.
-`restore_all()` сначала возвращает PWM, затем `pwm_enable`. `release_all()`
-при аварии возвращает `pwm_enable` прошивке и помечает каналы `released`,
-после чего демон в них не пишет.
+**Восстановление.** Исходные `pwm_enable`, PWM и `pwm_mode` захватываются до
+первой записи. `restore_all()` возвращает PWM и `pwm_mode` в ручном режиме,
+затем `pwm_enable`. `release_all()` при аварии делает то же и помечает каналы
+`released`, после чего демон в них не пишет. Одноразовый `test_channel()`
+снимает собственную копию состояния и восстанавливает её после теста.
 
 ### Питание (`src/power.rs`)
 
@@ -159,7 +164,7 @@ GPU-канала не блокирует эту попытку.
   "version": 1,
   "boot_id": "…",
   "active": false,
-  "fan_originals": {"it87:pwm1": {"enable": 2, "pwm": 128}},
+  "fan_originals": {"it87:pwm1": {"enable": 2, "pwm": 128, "mode": 1}},
   "rgb_baseline_saved": true,
   "rgb_off_applied": false,
   "power_backup": {"ppd_profile": "balanced", "governor": null, "gpu_level": "auto"},
@@ -194,7 +199,7 @@ GPU-канала не блокирует эту попытку.
 ### Выключение (`off`, SIGTERM, shutdown)
 
 1. phase = `releasing`.
-2. `fans.restore_all()` — вернуть PWM и `pwm_enable`.
+2. `fans.restore_all()` — вернуть PWM, `pwm_mode` и `pwm_enable`.
 3. `power.restore()` — вернуть PPD/governor/GPU.
 4. Если подсветка выключалась — поставить restore профиля.
 5. `active = false`, сохранить состояние.

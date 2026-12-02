@@ -6,7 +6,7 @@
 
 use std::fs;
 
-use quietpc::config::{FansConfig, Settings};
+use quietpc::config::{ChannelSetting, FanMode, FanRole, FansConfig, Settings};
 use quietpc::hardware::{FanManager, Temps, read_temps};
 use quietpc::sysfs::Sysfs;
 
@@ -25,11 +25,13 @@ impl FakeHwmon {
         // CPU fan: firmware-controlled (enable=2) at 50 %.
         fs::write(hwmon.join("pwm1"), "128").expect("pwm1");
         fs::write(hwmon.join("pwm1_enable"), "2").expect("pwm1_enable");
+        fs::write(hwmon.join("pwm1_mode"), "1").expect("pwm1_mode");
         fs::write(hwmon.join("fan1_input"), "1200").expect("fan1");
 
         // Case fan: already in manual mode at 40 %.
         fs::write(hwmon.join("pwm2"), "102").expect("pwm2");
         fs::write(hwmon.join("pwm2_enable"), "1").expect("pwm2_enable");
+        fs::write(hwmon.join("pwm2_mode"), "1").expect("pwm2_mode");
         fs::write(hwmon.join("fan2_input"), "800").expect("fan2");
 
         // Board temperature sensor used as a fallback.
@@ -224,4 +226,80 @@ fn emergency_temperature_spins_every_fan_up() {
 
     assert_eq!(fake.read("pwm1"), "255");
     assert_eq!(fake.read("pwm2"), "255");
+}
+
+#[test]
+fn dc_mode_is_applied_and_restored() {
+    let fake = FakeHwmon::new();
+    let mut settings = Settings::default();
+    settings.channels.insert(
+        "it87:pwm2".into(),
+        ChannelSetting {
+            role: FanRole::Case,
+            mode: FanMode::Dc,
+            ..Default::default()
+        },
+    );
+    let mut fans = FanManager::new(fake.sysfs(), &FansConfig::default(), &settings, false);
+
+    let originals = fans.activate(&Temps {
+        cpu_c: Some(50.0),
+        ..Default::default()
+    });
+
+    // The original mode is captured and the case channel switched to DC.
+    assert_eq!(originals.get("it87:pwm2").unwrap().mode, Some(1));
+    assert_eq!(fake.read("pwm2_mode"), "0");
+    // The CPU channel must never be driven in DC mode.
+    assert_eq!(fake.read("pwm1_mode"), "1");
+
+    fans.restore_all();
+
+    // Both mode and duty cycle are returned to the firmware values.
+    assert_eq!(fake.read("pwm2_mode"), "1");
+    assert_eq!(fake.read("pwm2_enable"), "1");
+    assert_eq!(fake.read("pwm2"), "102");
+}
+
+#[test]
+fn cpu_channel_refuses_dc_mode() {
+    let fake = FakeHwmon::new();
+    let mut settings = Settings::default();
+    settings.channels.insert(
+        "it87:pwm1".into(),
+        ChannelSetting {
+            role: FanRole::Cpu,
+            mode: FanMode::Dc,
+            ..Default::default()
+        },
+    );
+    let mut fans = FanManager::new(fake.sysfs(), &FansConfig::default(), &settings, false);
+
+    fans.activate(&Temps {
+        cpu_c: Some(50.0),
+        ..Default::default()
+    });
+
+    assert_eq!(fake.read("pwm1_mode"), "1", "CPU must stay in PWM mode");
+    fans.restore_all();
+    assert_eq!(fake.read("pwm1_mode"), "1");
+}
+
+#[test]
+fn channel_test_restores_mode_and_duty() {
+    let fake = FakeHwmon::new();
+    let mut fans = FanManager::new(
+        fake.sysfs(),
+        &FansConfig::default(),
+        &Settings::default(),
+        false,
+    );
+
+    fans.test_channel("it87:pwm2", Some(255), Some(FanMode::Dc), 1)
+        .expect("test channel");
+
+    // The one-shot test must leave the channel exactly as it found it.
+    assert_eq!(fake.read("pwm2_mode"), "1");
+    assert_eq!(fake.read("pwm2_enable"), "1");
+    assert_eq!(fake.read("pwm2"), "102");
 }

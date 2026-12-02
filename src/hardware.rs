@@ -3,7 +3,7 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{CurvePreset, FanRole, FansConfig, Settings, TempSource};
+use crate::config::{CurvePreset, FanMode, FanRole, FansConfig, Settings, TempSource};
 use crate::state::FanOriginal;
 use crate::sysfs::Sysfs;
 
@@ -43,6 +43,9 @@ pub struct FanChannel {
     pub max_pwm: u8,
     pub preset: CurvePreset,
     pub temp_source: TempSource,
+    pub mode: FanMode,
+    /// Whether the driver exposes `pwmN_mode` (only some NCT/IT87 channels do).
+    pub mode_supported: bool,
     pub available: bool,
     pub released: bool,
     pub last_pwm: Option<u8>,
@@ -50,6 +53,9 @@ pub struct FanChannel {
     pub last_target: Option<u8>,
     pub original_enable: Option<u8>,
     pub original_pwm: Option<u8>,
+    pub original_mode: Option<u8>,
+    /// Avoid repeating the same mode warning every poll tick.
+    mode_warned: bool,
 }
 
 impl FanChannel {
@@ -135,6 +141,7 @@ impl FanManager {
             if let Some(prev) = old.get(&channel.id) {
                 channel.original_enable = prev.original_enable;
                 channel.original_pwm = prev.original_pwm;
+                channel.original_mode = prev.original_mode;
                 channel.released = prev.released;
                 channel.last_pwm = prev.last_pwm;
                 channel.last_temp = prev.last_temp;
@@ -196,6 +203,7 @@ impl FanManager {
             if let Some(orig) = originals.get(&channel.id) {
                 channel.original_enable = Some(orig.enable);
                 channel.original_pwm = orig.pwm;
+                channel.original_mode = orig.mode;
             }
         }
     }
@@ -210,6 +218,7 @@ impl FanManager {
                         FanOriginal {
                             enable,
                             pwm: c.original_pwm,
+                            mode: c.original_mode,
                         },
                     )
                 })
@@ -233,6 +242,7 @@ impl FanManager {
                         .read_u32(&channel.pwm_path(""))
                         .ok()
                         .map(|v| v.min(255) as u8);
+                    channel.original_mode = read_mode(&self.sysfs, channel);
                 }
                 Err(err) => {
                     channel.available = false;
@@ -368,6 +378,11 @@ fn write_pwm(
         }
     }
 
+    // Mode must be switched while the channel is in manual control. Do it
+    // before the early return below: otherwise a channel already at the target
+    // duty cycle would never pick up a newly requested PWM/DC mode.
+    apply_mode(sysfs, channel);
+
     if let Ok(current) = sysfs.read_u32(&pwm_path) {
         if current.min(255) as u8 == target {
             channel.last_pwm = Some(target);
@@ -394,6 +409,124 @@ fn write_pwm(
     Ok(())
 }
 
+/// Read the live `pwmN_mode`, but only for channels that expose the register.
+fn read_mode(sysfs: &Sysfs, channel: &FanChannel) -> Option<u8> {
+    if !channel.mode_supported {
+        return None;
+    }
+    sysfs
+        .read_optional_u32(&channel.pwm_path("_mode"))
+        .map(|v| v.min(255) as u8)
+}
+
+/// Translate a [`FanMode`] into a `pwmN_mode` value.
+///
+/// Returns `Ok(None)` when nothing should be written. DC is refused for the CPU
+/// channel: a 3-pin CPU fan may stall at the low duty cycles the quiet curve
+/// allows, and the CPU must always keep spinning.
+fn requested_mode(channel: &FanChannel, mode: FanMode) -> Result<Option<u8>, String> {
+    if mode == FanMode::Auto {
+        return Ok(None);
+    }
+    if mode == FanMode::Dc && channel.role == FanRole::Cpu {
+        return Err(format!(
+            "{}: DC-режим запрещён для CPU-канала (вентилятор может остановиться)",
+            channel.id
+        ));
+    }
+    if !channel.mode_supported {
+        if mode == FanMode::Dc {
+            return Err(format!(
+                "{}: драйвер не поддерживает DC-режим (нет pwmN_mode)",
+                channel.id
+            ));
+        }
+        return Ok(None);
+    }
+    Ok(mode.sysfs_value())
+}
+
+fn apply_mode(sysfs: &Sysfs, channel: &mut FanChannel) {
+    match requested_mode(channel, channel.mode) {
+        Ok(None) => channel.mode_warned = false,
+        Ok(Some(want)) => {
+            let path = channel.pwm_path("_mode");
+            if read_mode(sysfs, channel) == Some(want) {
+                channel.mode_warned = false;
+                return;
+            }
+            match sysfs.write_u32(&path, want as u32) {
+                Ok(()) => {
+                    channel.mode_warned = false;
+                    log::info!("{}: режим {}", channel.id, channel.mode.as_str());
+                }
+                Err(err) => {
+                    if !channel.mode_warned {
+                        log::warn!(
+                            "{}: не удалось установить режим {}: {err}",
+                            channel.id,
+                            channel.mode.as_str()
+                        );
+                        channel.mode_warned = true;
+                    }
+                }
+            }
+        }
+        Err(err) => {
+            if !channel.mode_warned {
+                log::warn!("{err}");
+                channel.mode_warned = true;
+            }
+        }
+    }
+}
+
+/// Explicitly set a mode for a one-shot test. Unlike [`apply_mode`] errors are
+/// returned to the caller, because the test would otherwise be misleading.
+fn write_mode(sysfs: &Sysfs, channel: &FanChannel, mode: FanMode) -> Result<(), String> {
+    let Some(want) = requested_mode(channel, mode)? else {
+        return Ok(());
+    };
+    sysfs
+        .write_u32(&channel.pwm_path("_mode"), want as u32)
+        .map_err(|err| format!("{}: pwm_mode={want}: {err}", channel.id))
+}
+
+/// Put a channel back into a saved state.
+///
+/// Duty cycle and mode are written while the channel is still under manual
+/// control: some drivers reject `pwm` writes in firmware mode, and `pwmN_mode`
+/// changes are only honoured while manual. `pwmN_enable` is restored last so
+/// the firmware can take over again.
+fn restore_point(
+    sysfs: &Sysfs,
+    channel: &FanChannel,
+    enable: u32,
+    pwm: Option<u32>,
+    mode: Option<u32>,
+) {
+    let enable_path = channel.pwm_path("_enable");
+    if let Err(err) = sysfs.write_string(&enable_path, "1") {
+        log::warn!(
+            "{}: не удалось включить ручной режим для восстановления: {err}",
+            channel.id
+        );
+    }
+    if let Some(pwm) = pwm {
+        if let Err(err) = sysfs.write_u32(&channel.pwm_path(""), pwm) {
+            log::warn!("{}: восстановление pwm: {err}", channel.id);
+        }
+    }
+    if let (Some(mode), true) = (mode, channel.mode_supported) {
+        if let Err(err) = sysfs.write_u32(&channel.pwm_path("_mode"), mode) {
+            log::warn!("{}: восстановление pwm_mode: {err}", channel.id);
+        }
+    }
+    if let Err(err) = sysfs.write_string(&enable_path, &enable.to_string()) {
+        log::warn!("{}: восстановление pwm_enable: {err}", channel.id);
+    }
+}
+
 impl FanManager {
     fn release_all(&mut self, reason: &str) {
         log::warn!("аварийный сброс вентиляторов в авторежим: {reason}");
@@ -401,14 +534,14 @@ impl FanManager {
             if channel.released {
                 continue;
             }
-            let enable = channel.original_enable.unwrap_or(2);
-            let path = channel.pwm_path("_enable");
-            if let Err(err) = self.sysfs.write_string(&path, &enable.to_string()) {
-                log::warn!(
-                    "{}: не удалось вернуть pwm_enable={enable}: {err}",
-                    channel.id
-                );
-            }
+            let enable = channel.original_enable.unwrap_or(2) as u32;
+            restore_point(
+                &self.sysfs,
+                channel,
+                enable,
+                channel.original_pwm.map(u32::from),
+                channel.original_mode.map(u32::from),
+            );
             channel.released = true;
             channel.last_pwm = None;
         }
@@ -421,20 +554,16 @@ impl FanManager {
             let Some(enable) = channel.original_enable else {
                 continue;
             };
-            // Restore the duty cycle while the channel is still in manual mode,
-            // then hand it back to its original mode. Writing PWM after
-            // switching to firmware control is rejected by some drivers.
-            if let Some(pwm) = channel.original_pwm {
-                if let Err(err) = self.sysfs.write_u32(&channel.pwm_path(""), pwm as u32) {
-                    log::warn!("{}: восстановление pwm: {err}", channel.id);
-                }
-            }
-            let enable_path = channel.pwm_path("_enable");
-            if let Err(err) = self.sysfs.write_string(&enable_path, &enable.to_string()) {
-                log::warn!("{}: восстановление pwm_enable: {err}", channel.id);
-            }
+            restore_point(
+                &self.sysfs,
+                channel,
+                enable as u32,
+                channel.original_pwm.map(u32::from),
+                channel.original_mode.map(u32::from),
+            );
             channel.original_enable = None;
             channel.original_pwm = None;
+            channel.original_mode = None;
             channel.last_pwm = None;
             channel.last_target = None;
             channel.released = false;
@@ -443,50 +572,46 @@ impl FanManager {
         self.critical_ticks = 0;
     }
 
-    /// Temporarily spin one channel up to 100 % so the user can identify it.
-    pub fn test_channel(&mut self, id: &str, seconds: u64) -> Result<(), String> {
+    /// Temporarily drive one channel so the user can identify it by ear.
+    ///
+    /// The current state is captured before the test and restored afterwards,
+    /// including the PWM/DC mode. This is independent of the activate/restore
+    /// bookkeeping, so a test does not corrupt the persisted originals.
+    pub fn test_channel(
+        &mut self,
+        id: &str,
+        duty: Option<u8>,
+        mode: Option<FanMode>,
+        seconds: u64,
+    ) -> Result<(), String> {
         let Some(pos) = self.channels.iter().position(|c| c.id == id) else {
             return Err(format!("канал {id} не найден"));
         };
-        {
-            let channel = &mut self.channels[pos];
-            Self::capture_one(&self.sysfs, channel)?;
-            let enable_path = channel.pwm_path("_enable");
-            self.sysfs
-                .write_string(&enable_path, "1")
-                .map_err(|e| e.to_string())?;
-            self.sysfs
-                .write_u32(&channel.pwm_path(""), 255)
-                .map_err(|e| e.to_string())?;
-        }
-        std::thread::sleep(std::time::Duration::from_secs(seconds.clamp(1, 10)));
-        let channel = &mut self.channels[pos];
-        if let Some(enable) = channel.original_enable {
-            let _ = self
-                .sysfs
-                .write_string(&channel.pwm_path("_enable"), &enable.to_string());
-            if enable == 1 {
-                if let Some(pwm) = channel.original_pwm {
-                    let _ = self.sysfs.write_u32(&channel.pwm_path(""), pwm as u32);
-                }
-            }
-        }
-        Ok(())
-    }
+        let channel = &self.channels[pos];
+        let enable_path = channel.pwm_path("_enable");
+        let saved_enable = self
+            .sysfs
+            .read_u32(&enable_path)
+            .map_err(|err| format!("{}: {err}", channel.id))?;
+        let saved_pwm = self.sysfs.read_u32(&channel.pwm_path("")).ok();
+        let saved_mode = read_mode(&self.sysfs, channel).map(u32::from);
+        let duty = duty.unwrap_or(255).min(channel.max_pwm);
+        let mode = mode.unwrap_or(channel.mode);
 
-    fn capture_one(sysfs: &Sysfs, channel: &mut FanChannel) -> Result<(), String> {
-        if channel.original_enable.is_some() {
-            return Ok(());
+        self.sysfs
+            .write_string(&enable_path, "1")
+            .map_err(|err| format!("{}: {err}", channel.id))?;
+        if let Err(err) = write_mode(&self.sysfs, channel, mode) {
+            restore_point(&self.sysfs, channel, saved_enable, saved_pwm, saved_mode);
+            return Err(err);
         }
-        let enable = sysfs
-            .read_u32(&channel.pwm_path("_enable"))
-            .map_err(|e| e.to_string())?;
-        let pwm = sysfs
-            .read_u32(&channel.pwm_path(""))
-            .ok()
-            .map(|v| v.min(255) as u8);
-        channel.original_enable = Some(enable.min(255) as u8);
-        channel.original_pwm = pwm;
+        if let Err(err) = self.sysfs.write_u32(&channel.pwm_path(""), duty as u32) {
+            restore_point(&self.sysfs, channel, saved_enable, saved_pwm, saved_mode);
+            return Err(format!("{}: {err}", channel.id));
+        }
+
+        std::thread::sleep(std::time::Duration::from_secs(seconds.clamp(1, 10)));
+        restore_point(&self.sysfs, channel, saved_enable, saved_pwm, saved_mode);
         Ok(())
     }
 
@@ -516,8 +641,11 @@ impl FanManager {
                     temp_c: channel_temp(c, temps).or(c.last_temp),
                     available: c.available,
                     released: c.released,
+                    mode: c.mode.as_str().to_string(),
+                    mode_value: read_mode(&self.sysfs, c),
                     original_enable: c.original_enable,
                     original_pwm: c.original_pwm,
+                    original_mode: c.original_mode,
                 }
             })
             .collect()
@@ -581,6 +709,7 @@ fn discover_channels(sysfs: &Sysfs, config: &FansConfig, settings: &Settings) ->
                     fan_idx.and_then(|f| sysfs.read_optional_string(&format!("{rel}/fan{f}_label")))
                 })
                 .unwrap_or_else(|| format!("{name} / pwm{idx}"));
+            let mode_supported = sysfs.exists(&format!("{rel}/pwm{idx}_mode"));
 
             channels.push(FanChannel {
                 id,
@@ -595,6 +724,8 @@ fn discover_channels(sysfs: &Sysfs, config: &FansConfig, settings: &Settings) ->
                 max_pwm: configured.map(|c| c.max_pwm).unwrap_or(255).clamp(1, 255),
                 preset: configured.map(|c| c.preset).unwrap_or(CurvePreset::Silent),
                 temp_source: configured.map(|c| c.temp).unwrap_or(TempSource::Auto),
+                mode: configured.map(|c| c.mode).unwrap_or_default(),
+                mode_supported,
                 available: true,
                 released: false,
                 last_pwm: None,
@@ -602,6 +733,8 @@ fn discover_channels(sysfs: &Sysfs, config: &FansConfig, settings: &Settings) ->
                 last_target: None,
                 original_enable: None,
                 original_pwm: None,
+                original_mode: None,
+                mode_warned: false,
             });
         }
     }

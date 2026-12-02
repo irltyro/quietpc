@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use chrono::Local;
 
-use crate::config::Settings;
+use crate::config::{FanMode, Settings};
 use crate::hardware::{FanManager, Temps};
 use crate::ipc;
 use crate::openrgb::gui_or_server_running;
@@ -31,7 +31,12 @@ enum Command {
     Toggle,
     Probe,
     SetSettings(Settings),
-    TestFan(String),
+    TestFan {
+        id: String,
+        duty: Option<u8>,
+        mode: Option<FanMode>,
+        seconds: Option<u64>,
+    },
     SaveRgbBaseline,
     Shutdown,
 }
@@ -174,7 +179,12 @@ impl Controller {
                 );
             }
             Command::SetSettings(settings) => self.apply_settings(settings),
-            Command::TestFan(id) => self.test_fan(&id),
+            Command::TestFan {
+                id,
+                duty,
+                mode,
+                seconds,
+            } => self.test_fan(&id, duty, mode, seconds),
             Command::SaveRgbBaseline => self.save_baseline(),
             Command::Shutdown => return true,
         }
@@ -325,9 +335,25 @@ impl Controller {
         self.log("info", "настройки сохранены");
     }
 
-    fn test_fan(&mut self, id: &str) {
-        self.log("info", format!("тест канала {id}: 100% на 3 секунды"));
-        match self.fans.test_channel(id, 3) {
+    fn test_fan(
+        &mut self,
+        id: &str,
+        duty: Option<u8>,
+        mode: Option<FanMode>,
+        seconds: Option<u64>,
+    ) {
+        let duty = duty.unwrap_or(255);
+        let seconds = seconds.unwrap_or(3);
+        self.log(
+            "info",
+            format!(
+                "тест канала {id}: {}% на {seconds} с{}",
+                (duty as f32 / 2.55).round(),
+                mode.map(|m| format!(", режим {}", m.as_str()))
+                    .unwrap_or_default()
+            ),
+        );
+        match self.fans.test_channel(id, Some(duty), mode, seconds) {
             Ok(()) => {
                 if self.active && self.config.fans.enabled {
                     self.temps = self.fans.read_temps();
@@ -719,11 +745,24 @@ fn serve_client(
         Request::Toggle => command(&tx, Command::Toggle),
         Request::Probe => command(&tx, Command::Probe),
         Request::SetSettings { settings } => command(&tx, Command::SetSettings(settings)),
-        Request::TestFan { id } => {
+        Request::TestFan {
+            id,
+            duty,
+            mode,
+            seconds,
+        } => {
             if id.trim().is_empty() {
                 Response::err("пустой id канала")
             } else {
-                command(&tx, Command::TestFan(id))
+                command(
+                    &tx,
+                    Command::TestFan {
+                        id,
+                        duty,
+                        mode,
+                        seconds,
+                    },
+                )
             }
         }
         Request::SaveRgbBaseline => command(&tx, Command::SaveRgbBaseline),

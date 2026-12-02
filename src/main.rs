@@ -328,12 +328,24 @@ fn probe(config: &Config, load: bool, rgb: bool) -> Result<()> {
             })
             .map(|v| format!("{v} rpm"))
             .unwrap_or_else(|| "—".into());
+        let mode = if channel.mode_supported {
+            sysfs
+                .read_optional_u32(&format!(
+                    "{}/pwm{}_mode",
+                    channel.hwmon_rel, channel.pwm_index
+                ))
+                .map(|v| if v == 0 { "DC" } else { "PWM" })
+                .unwrap_or("—")
+        } else {
+            "PWM*"
+        };
         println!(
-            "  {:<28} id={:<18} role={:<5} enabled={}  {}",
+            "  {:<28} id={:<18} role={:<5} enabled={}  mode={:<4} {}",
             channel.label,
             channel.id,
             channel.role.as_str(),
             channel.enabled,
+            mode,
             rpm
         );
     }

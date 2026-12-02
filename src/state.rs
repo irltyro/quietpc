@@ -10,6 +10,10 @@ pub const STATE_VERSION: u32 = 1;
 pub struct FanOriginal {
     pub enable: u8,
     pub pwm: Option<u8>,
+    /// Value of `pwmN_mode` before QuietPC touched the channel (0 = DC, 1 = PWM).
+    /// Missing in state files written by older versions.
+    #[serde(default)]
+    pub mode: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -116,6 +120,7 @@ mod tests {
             FanOriginal {
                 enable: 2,
                 pwm: Some(100),
+                mode: None,
             },
         );
         assert!(state.reconcile_boot("new"));

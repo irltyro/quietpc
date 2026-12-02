@@ -19,7 +19,7 @@ use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 
-use crate::config::{ChannelSetting, FanRole, Settings};
+use crate::config::{ChannelSetting, FanMode, FanRole, Settings};
 use crate::ipc;
 use crate::protocol::{ChannelSnapshot, Request, Response, Snapshot};
 
@@ -325,12 +325,34 @@ impl App {
                     entry.min_pwm = Some(current.saturating_sub(13));
                 }
             }
+            KeyCode::Char('m') => {
+                if let Some(channel) = self.selected_channel().cloned() {
+                    let id = channel.id.clone();
+                    let mode = parse_mode(&channel.mode);
+                    let entry = self.entry(&id);
+                    entry.mode = mode.cycle();
+                }
+            }
             KeyCode::Char('t') => {
                 if let Some(channel) = self.selected_channel().cloned() {
+                    let id = channel.id.clone();
+                    let mode = self
+                        .settings
+                        .as_ref()
+                        .and_then(|s| s.channels.get(&id))
+                        .map(|s| s.mode)
+                        .unwrap_or_else(|| parse_mode(&channel.mode));
                     self.send(Request::TestFan {
-                        id: channel.id.clone(),
+                        id,
+                        duty: None,
+                        mode: Some(mode),
+                        seconds: None,
                     });
-                    self.message = Some(format!("тест {}: 100% на 3 секунды", channel.label));
+                    self.message = Some(format!(
+                        "тест {}: 100% на 3 секунды (режим {})",
+                        channel.label,
+                        mode.as_str()
+                    ));
                 }
             }
             KeyCode::Char('s') => {
@@ -459,6 +481,14 @@ fn parse_preset(value: &str) -> crate::config::CurvePreset {
             crate::config::CurvePreset::Performance
         }
         _ => crate::config::CurvePreset::Silent,
+    }
+}
+
+fn parse_mode(value: &str) -> FanMode {
+    match value {
+        "pwm" => FanMode::Pwm,
+        "dc" => FanMode::Dc,
+        _ => FanMode::Auto,
     }
 }
 
@@ -796,7 +826,7 @@ fn draw_fans(frame: &mut Frame, area: Rect, app: &App) {
     let channels = app.channels();
     let mut lines = Vec::new();
     lines.push(Line::from(
-        "↑/↓ выбор  space вкл/выкл  r роль  p пресет  +/- минимум  t тест  s сохранить",
+        "↑/↓ выбор  space вкл/выкл  r роль  p пресет  m режим (авто/pwm/dc)  +/- минимум  t тест  s сохранить",
     ));
     lines.push(Line::from(""));
     if channels.is_empty() {
@@ -820,15 +850,24 @@ fn draw_fans(frame: &mut Frame, area: Rect, app: &App) {
             .as_ref()
             .and_then(|s| s.channels.get(&channel.id));
         let min_pwm = setting.and_then(|s| s.min_pwm).unwrap_or(channel.min_pwm);
+        let mode = setting
+            .map(|s| s.mode)
+            .unwrap_or_else(|| parse_mode(&channel.mode));
+        let live_mode = channel
+            .mode_value
+            .map(|v| if v == 0 { "DC" } else { "PWM" })
+            .unwrap_or("—");
         lines.push(Line::from(vec![
             Span::styled(format!(" {:<24}", truncate(&channel.label, 24)), style),
             Span::raw(format!(
-                " {:>4}  min {:>3}  max {:>3}  {}  {}",
+                " {:>4}  min {:>3}  max {:>3}  {}  {}  режим {} ({})",
                 channel.role,
                 pct(min_pwm),
                 pct(channel.max_pwm),
                 channel.preset,
                 channel.temp_source,
+                mode.as_str(),
+                live_mode,
             )),
         ]));
     }
