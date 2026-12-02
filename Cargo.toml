@@ -10,7 +10,7 @@ documentation = "https://github.com/irltyro/quietpc/tree/main/docs"
 readme = "README.md"
 keywords = ["linux", "fan-control", "rgb", "power-management", "tui"]
 categories = ["hardware-support", "command-line-utilities", "system"]
-rust-version = "1.85"
+rust-version = "1.88"
 
 [dependencies]
 anyhow = "1.0"

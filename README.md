@@ -7,7 +7,7 @@
 [![CI](https://github.com/irltyro/quietpc/actions/workflows/ci.yml/badge.svg)](https://github.com/irltyro/quietpc/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/irltyro/quietpc?display_name=tag)](https://github.com/irltyro/quietpc/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](Cargo.toml)
+[![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](Cargo.toml)
 [![Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg)](#requirements)
 
 QuietPC turns a noisy Linux desktop into a quiet one with a single switch:
@@ -64,7 +64,7 @@ A full threat model and recovery guide: [docs/SAFETY.md](docs/SAFETY.md)
 ## Requirements
 
 - Linux with systemd, a kernel with `hwmon` and `cpufreq`;
-- Rust 1.85+ and cargo (only when building from source);
+- Rust 1.88+ and cargo (only when building from source);
 - OpenRGB for RGB control;
 - `power-profiles-daemon` is recommended but optional;
 - root access to install and run the daemon.

@@ -7,7 +7,7 @@
 [![CI](https://github.com/irltyro/quietpc/actions/workflows/ci.yml/badge.svg)](https://github.com/irltyro/quietpc/actions/workflows/ci.yml)
 [![Последний релиз](https://img.shields.io/github/v/release/irltyro/quietpc?display_name=tag)](https://github.com/irltyro/quietpc/releases)
 [![Лицензия: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Rust 1.85+](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](Cargo.toml)
+[![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](Cargo.toml)
 [![Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg)](#требования)
 
 QuietPC превращает шумный Linux-десктоп в тихий одним переключателем: выключает
@@ -63,7 +63,7 @@ Unix-сокет `/run/quietpc/control.sock`, поэтому не требует 
 ## Требования
 
 - Linux с systemd, ядро с `hwmon` и `cpufreq`;
-- Rust 1.85+ и cargo (только для сборки из исходников);
+- Rust 1.88+ и cargo (только для сборки из исходников);
 - OpenRGB для управления подсветкой;
 - `power-profiles-daemon` желателен, но не обязателен;
 - root-права для установки и работы демона.

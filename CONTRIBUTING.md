@@ -12,7 +12,7 @@ correctness and safety matter more than feature count.
 
 ## Development setup
 
-Requirements: Linux with systemd and hwmon, Rust 1.85+ (edition 2024), and
+Requirements: Linux with systemd and hwmon, Rust 1.88+ (edition 2024), and
 OpenRGB for RGB work. The daemon needs root; the TUI/CLI does not.
 
 ```bash
