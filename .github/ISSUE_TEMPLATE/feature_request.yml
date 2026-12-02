@@ -1,0 +1,58 @@
+name: Feature request
+description: Suggest an idea or an improvement
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        QuietPC keeps hardware safety above silence. Proposals that can stop a
+        CPU fan, bypass minimum PWM or skip restore are unlikely to be accepted.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is inconvenient or missing today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Fan control / hwmon
+        - RGB / OpenRGB
+        - CPU or GPU power saving
+        - TUI
+        - CLI / diagnostics
+        - Installer / systemd
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety
+      options:
+        - label: The proposal keeps the CPU fan spinning and respects minimum PWM.
+          required: true
+        - label: The proposal keeps original fan and power settings restorable.
+          required: true

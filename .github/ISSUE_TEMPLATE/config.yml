@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security report
+    url: https://github.com/irltyro/quietpc/security/advisories/new
+    about: Please report security issues privately, not in a public issue.
+  - name: Documentation
+    url: https://github.com/irltyro/quietpc#readme
+    about: Installation, configuration, limitations and troubleshooting.
