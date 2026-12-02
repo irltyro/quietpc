@@ -27,7 +27,13 @@ cargo run -- probe             # read-only диагностика
 cargo run -- probe --rgb       # вызывает OpenRGB (закройте GUI!)
 cargo run -- doctor
 cargo run -- tui               # требует запущенного демона
+cargo run --example mock-daemon -- --socket /tmp/quietpc-demo.sock --animate
 ```
+
+Для скриншотов и работы над TUI без железа используйте `mock-daemon`: он
+отвечает на Unix-сокете теми же JSON-строками, что и настоящий демон, но не
+читает и не пишет sysfs. Укажите его сокет в тестовом конфиге через
+`[daemon] socket_path` и запускайте клиент с `QUIETPC_CONFIG`.
 
 Перед коммитом обязательны все четыре проверки: check, test, clippy без
 warnings, fmt. Если `/tmp` переполнен (tmpfs), запускайте тесты с
@@ -49,6 +55,8 @@ warnings, fmt. Если `/tmp` переполнен (tmpfs), запускайт�
 | `src/protocol.rs` | типы Request/Response/Snapshot |
 | `src/state.rs` | `state.json`, `boot_id`, `FanOriginal` |
 | `src/tui/mod.rs` | ratatui-интерфейс на русском |
+| `src/ui.rs` | оформление CLI: `NO_COLOR`, tty, значки, шкалы, цвета температур |
+| `examples/mock-daemon.rs` | демо-демон для TUI и скриншотов без железа |
 | `tests/fake_sysfs.rs` | интеграционный тест на временном hwmon-дереве |
 
 ## Инварианты (не нарушать)
@@ -98,6 +106,12 @@ warnings, fmt. Если `/tmp` переполнен (tmpfs), запускайт�
 - Не логировать секреты; не добавлять сетевые зависимости.
 - Никаких `unwrap()`/`expect()` в рабочем коде; в тестах допустимо.
 - Не менять публичные гарантии без обновления `docs/SAFETY.md` и CHANGELOG.
+- Публичная документация двуязычная: `README.md` (английский) и
+  `README.ru.md` (русский). Внутренние `docs/*.md`, `AGENTS.md` и
+  `CHANGELOG.md` — на русском. При изменении поведения обновляйте оба README.
+- `status --json` — стабильный интерфейс для скриптов; не ломать его поля.
+- Скриншоты и демонстрационные материалы делаются только через
+  `mock-daemon`, без реальных данных пользователя.
 
 ## Git
 

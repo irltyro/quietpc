@@ -3,7 +3,7 @@
 Формат: [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версионирование — [SemVer](https://semver.org/lang/ru/).
 
-## [0.1.0] — 2026-12-02
+## [0.1.0] — 2026-12-03
 
 ### Добавлено
 
@@ -29,6 +29,25 @@
 - systemd-юнит, установщик/удалитель, пример конфига, ярлык приложения.
 - Документация: README, AGENTS.md, SAFETY.md, ARCHITECTURE.md.
 - Тесты на временном hwmon-дереве, юнит-тесты регулятора и IPC.
+- Английский `README.md` и русский `README.ru.md`, баннер, логотип и иконка
+  приложения.
+- Демонстрационный демон `examples/mock-daemon.rs`: TUI и скриншоты без железа.
+- CI, релизный workflow, шаблоны issue/PR, `SECURITY.md`, `CONTRIBUTING.md`,
+  `CODE_OF_CONDUCT.md`, dependabot, `.editorconfig`, `.gitattributes`.
+
+### Изменено
+
+- TUI переработан: карточки разделов, цветные gauges, sparklines температур,
+  таблица вентиляторов с PWM-шкалами, адаптивная раскладка, контекстный футер и
+  справка. `NO_COLOR` и `TERM=dumb` отключают цвета.
+- Вывод `status`, `probe` и `doctor` оформлен: значки, секции и цвета только на
+  терминале. `status --json` не изменился.
+- `install.sh` и `uninstall.sh` печатают цветной прогресс; установщик копирует
+  обе README, CHANGELOG, LICENSE и документацию, ставит иконку и обновляет
+  кэш иконок.
+- `Cargo.toml` дополнен метаданными репозитория, ключевыми словами и
+  категориями; desktop entry получил `Icon=quietpc`, `StartupNotify` и
+  расширенные категории.
 
 ### Исправлено
 
