@@ -105,6 +105,8 @@
   `openrgb --config <state>/openrgb --noautoconnect --loglevel 1 ...`
   с `HOME`/`XDG_CONFIG_HOME` внутри state-каталога.
 - `wait_timeout` ограничивает вызов (`timeout_secs`, по умолчанию 25 с).
+- Вызовы сериализуются `flock`-блокировкой `openrgb.lock`, чтобы демон и
+  `probe --rgb` не управляли контроллером одновременно.
 - Перед работой проверяется, не запущен ли GUI/server; при конфликте RGB
   пропускается.
 - Первое включение: `-sp quietpc-before` (сохранить профиль), затем для

@@ -79,6 +79,9 @@ impl OpenRgb {
             bail!("OpenRGB не найден; установите openrgb или укажите [rgb] binary в конфиге");
         };
         self.ensure_dirs()?;
+        // Serialize our own CLI calls (daemon and `probe --rgb`) so two
+        // processes never drive the same controller at once.
+        let _lock = FileLock::acquire(&self.state_dir.join("openrgb.lock"))?;
         let mut child = Command::new(bin)
             .arg("--config")
             .arg(&self.config_dir)
