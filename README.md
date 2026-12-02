@@ -18,6 +18,12 @@ Tested on CachyOS (Arch-based), Ryzen 5 5600 + RX 6700 XT and a JGINYUE
 B450M-TI/ARGB motherboard. It should work on any distribution with systemd,
 hwmon and OpenRGB; the OpenRGB binary path is configurable.
 
+## Screenshots
+
+| Dashboard | Fan settings |
+|---|---|
+| [![QuietPC dashboard](docs/assets/dashboard.png)](docs/assets/dashboard.png) | [![QuietPC fan settings](docs/assets/fans.png)](docs/assets/fans.png) |
+
 ## Why
 
 - **One switch instead of five apps.** RGB, fans and power saving change

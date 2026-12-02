@@ -29,8 +29,8 @@
 - systemd-юнит, установщик/удалитель, пример конфига, ярлык приложения.
 - Документация: README, AGENTS.md, SAFETY.md, ARCHITECTURE.md.
 - Тесты на временном hwmon-дереве, юнит-тесты регулятора и IPC.
-- Английский `README.md` и русский `README.ru.md`, баннер, логотип и иконка
-  приложения.
+- Английский `README.md` и русский `README.ru.md`, баннер, логотип, скриншоты
+  TUI и иконка приложения.
 - Демонстрационный демон `examples/mock-daemon.rs`: TUI и скриншоты без железа.
 - CI, релизный workflow, шаблоны issue/PR, `SECURITY.md`, `CONTRIBUTING.md`,
   `CODE_OF_CONDUCT.md`, dependabot, `.editorconfig`, `.gitattributes`.
