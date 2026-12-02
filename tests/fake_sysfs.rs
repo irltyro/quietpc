@@ -7,7 +7,7 @@
 use std::fs;
 
 use quietpc::config::{FansConfig, Settings};
-use quietpc::hardware::{FanManager, Temps};
+use quietpc::hardware::{FanManager, Temps, read_temps};
 use quietpc::sysfs::Sysfs;
 
 struct FakeHwmon {
@@ -95,6 +95,89 @@ fn activation_claims_fans_and_restore_puts_them_back() {
     assert_eq!(fake.read("pwm2_enable"), "1");
     assert_eq!(fake.read("pwm2"), "102");
     assert!(fans.channels().iter().all(|c| c.original_enable.is_none()));
+}
+
+#[test]
+fn unconnected_aux_sensors_do_not_raise_board_temperature() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let hwmon = dir.path().join("sys/class/hwmon/hwmon0");
+    fs::create_dir_all(&hwmon).expect("create hwmon");
+    fs::write(hwmon.join("name"), "nct6793\n").expect("name");
+    fs::write(hwmon.join("temp1_input"), "30000").expect("temp1");
+    fs::write(hwmon.join("temp1_label"), "SYSTIN\n").expect("label1");
+    fs::write(hwmon.join("temp4_input"), "112000").expect("temp4");
+    fs::write(hwmon.join("temp4_label"), "AUXTIN1\n").expect("label4");
+    fs::write(hwmon.join("temp5_input"), "111000").expect("temp5");
+    fs::write(hwmon.join("temp5_label"), "AUXTIN2\n").expect("label5");
+    fs::write(hwmon.join("temp15_input"), "3892313987").expect("temp15");
+    fs::write(hwmon.join("temp15_label"), "TSI2_TEMP\n").expect("label15");
+
+    let temps = read_temps(&Sysfs::with_root(dir.path()));
+    assert_eq!(temps.board_c, Some(30.0));
+}
+
+#[test]
+fn cpu_role_moves_to_the_only_spinning_fan() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let hwmon = dir.path().join("sys/class/hwmon/hwmon0");
+    fs::create_dir_all(&hwmon).expect("create hwmon");
+    fs::write(hwmon.join("name"), "nct6793\n").expect("name");
+    // pwm1 is wired but has no fan; the CPU cooler sits on pwm2.
+    fs::write(hwmon.join("pwm1"), "42").expect("pwm1");
+    fs::write(hwmon.join("pwm1_enable"), "5").expect("pwm1_enable");
+    fs::write(hwmon.join("fan1_input"), "0").expect("fan1");
+    fs::write(hwmon.join("pwm2"), "82").expect("pwm2");
+    fs::write(hwmon.join("pwm2_enable"), "5").expect("pwm2_enable");
+    fs::write(hwmon.join("fan2_input"), "846").expect("fan2");
+
+    let fans = FanManager::new(
+        Sysfs::with_root(dir.path()),
+        &FansConfig::default(),
+        &Settings::default(),
+        false,
+    );
+    let cpu = fans
+        .channels()
+        .iter()
+        .find(|channel| channel.role.as_str() == "cpu")
+        .expect("cpu channel");
+    assert_eq!(cpu.id, "nct6793:pwm2");
+    assert_eq!(cpu.min_pwm, FansConfig::default().cpu_min_pwm);
+}
+
+#[test]
+fn explicit_cpu_role_is_not_overridden() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let hwmon = dir.path().join("sys/class/hwmon/hwmon0");
+    fs::create_dir_all(&hwmon).expect("create hwmon");
+    fs::write(hwmon.join("name"), "nct6793\n").expect("name");
+    fs::write(hwmon.join("pwm1"), "42").expect("pwm1");
+    fs::write(hwmon.join("pwm1_enable"), "5").expect("pwm1_enable");
+    fs::write(hwmon.join("fan1_input"), "0").expect("fan1");
+    fs::write(hwmon.join("pwm2"), "82").expect("pwm2");
+    fs::write(hwmon.join("pwm2_enable"), "5").expect("pwm2_enable");
+    fs::write(hwmon.join("fan2_input"), "846").expect("fan2");
+
+    let mut settings = Settings::default();
+    settings.channels.insert(
+        "nct6793:pwm1".into(),
+        quietpc::config::ChannelSetting {
+            role: quietpc::config::FanRole::Cpu,
+            ..Default::default()
+        },
+    );
+    let fans = FanManager::new(
+        Sysfs::with_root(dir.path()),
+        &FansConfig::default(),
+        &settings,
+        false,
+    );
+    let cpu = fans
+        .channels()
+        .iter()
+        .find(|channel| channel.role.as_str() == "cpu")
+        .expect("cpu channel");
+    assert_eq!(cpu.id, "nct6793:pwm1");
 }
 
 #[test]

@@ -605,7 +605,76 @@ fn discover_channels(sysfs: &Sysfs, config: &FansConfig, settings: &Settings) ->
             });
         }
     }
+    apply_cpu_heuristic(sysfs, &mut channels, config, settings);
     channels
+}
+
+/// Pick the CPU fan when it is not the first PWM channel.
+///
+/// Cheap boards (and cable routing) often put the CPU cooler on `pwm2` while
+/// `pwm1` has no fan attached. Assigning CPU to `pwm1` would then run the real
+/// CPU fan on the case curve and leave the CPU without a dedicated response.
+/// If exactly one non-GPU channel reports RPM at discovery, that channel is
+/// almost certainly the CPU fan. An explicit user role always wins.
+fn apply_cpu_heuristic(
+    sysfs: &Sysfs,
+    channels: &mut [FanChannel],
+    config: &FansConfig,
+    settings: &Settings,
+) {
+    if settings
+        .channels
+        .values()
+        .any(|setting| setting.role == FanRole::Cpu)
+    {
+        return;
+    }
+    let candidates: Vec<usize> = channels
+        .iter()
+        .enumerate()
+        .filter(|(_, channel)| {
+            channel.hwmon_name != "amdgpu" && !settings.channels.contains_key(&channel.id)
+        })
+        .map(|(index, _)| index)
+        .collect();
+    if candidates.len() < 2 {
+        return;
+    }
+
+    let by_label = candidates
+        .iter()
+        .copied()
+        .find(|&index| channels[index].label.to_lowercase().contains("cpu"));
+    let mut spinning = Vec::new();
+    for &index in &candidates {
+        let Some(fan) = channels[index].fan_index else {
+            continue;
+        };
+        let rpm = sysfs
+            .read_optional_u32(&format!("{}/fan{}_input", channels[index].hwmon_rel, fan))
+            .unwrap_or(0);
+        if rpm > 0 {
+            spinning.push(index);
+        }
+    }
+    let pick = by_label.or_else(|| (spinning.len() == 1).then(|| spinning[0]));
+    let Some(pick) = pick else { return };
+
+    for &index in &candidates {
+        if index == pick {
+            if channels[index].role != FanRole::Cpu {
+                log::info!(
+                    "канал {} назначен CPU: только он вращается (или есть метка CPU)",
+                    channels[index].id
+                );
+                channels[index].role = FanRole::Cpu;
+                channels[index].min_pwm = config.cpu_min_pwm;
+            }
+        } else if channels[index].role == FanRole::Cpu {
+            channels[index].role = FanRole::Case;
+            channels[index].min_pwm = config.case_min_pwm;
+        }
+    }
 }
 
 pub fn read_temps(sysfs: &Sysfs) -> Temps {
@@ -636,10 +705,8 @@ pub fn read_temps(sysfs: &Sysfs) -> Temps {
                 }
             }
             _ => {
-                for idx in 1..=8 {
-                    if let Some(t) = sysfs.read_millidegrees(&format!("{rel}/temp{idx}_input")) {
-                        board.push(t);
-                    }
+                if let Some(t) = board_temperature(sysfs, &rel) {
+                    board.push(t);
                 }
             }
         }
@@ -649,6 +716,43 @@ pub fn read_temps(sysfs: &Sysfs) -> Temps {
         temps.cpu_c = temps.board_c;
     }
     temps
+}
+
+/// Pick a trustworthy motherboard temperature.
+///
+/// NCT/IT87 chips expose many `tempN_input` files, including unconnected
+/// `AUXTIN*`/`TSI*`/`SMBUS*` channels that can read 110 °C or millions of
+/// degrees. Taking the maximum of every sensor (as an early version did) made
+/// case fans jump to 100 % on an idle machine. Prefer the labelled system
+/// sensor, then the first plausible non-AUXTIN channel.
+fn board_temperature(sysfs: &Sysfs, rel: &str) -> Option<f32> {
+    let mut fallback = None;
+    for idx in 1..=32 {
+        let Some(t) = sysfs.read_millidegrees(&format!("{rel}/temp{idx}_input")) else {
+            continue;
+        };
+        if !(t > 0.0 && t < 150.0) {
+            continue;
+        }
+        let label = sysfs
+            .read_optional_string(&format!("{rel}/temp{idx}_label"))
+            .unwrap_or_default()
+            .to_uppercase();
+        if ["SYSTIN", "SYSTEM", "MOTHERBOARD", "MAINBOARD"]
+            .iter()
+            .any(|needle| label.contains(needle))
+        {
+            return Some(t);
+        }
+        if fallback.is_none()
+            && !["AUXTIN", "TSI", "PCH", "SMBUS"]
+                .iter()
+                .any(|needle| label.contains(needle))
+        {
+            fallback = Some(t);
+        }
+    }
+    fallback
 }
 
 pub fn channel_temp(channel: &FanChannel, temps: &Temps) -> Option<f32> {

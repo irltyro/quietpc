@@ -128,7 +128,10 @@ fi
 echo "==> systemd"
 systemctl daemon-reload
 if ((ENABLE)); then
-  systemctl enable --now quietpc.service
+  systemctl enable quietpc.service
+  # restart, not `enable --now`: on an already running service `start` is a
+  # no-op, so an updated binary would keep running the old daemon.
+  systemctl restart quietpc.service
   sleep 1
   systemctl --no-pager --lines=5 status quietpc.service || true
 else
