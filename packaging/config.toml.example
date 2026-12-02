@@ -1,0 +1,66 @@
+# QuietPC — конфигурация демона.
+# Установщик копирует этот файл в /etc/quietpc/config.toml и подставляет
+# реальные UID/GID пользователя, которому разрешено управлять режимом.
+# После правок: sudo systemctl restart quietpc
+
+[daemon]
+# Сокет управления (JSON-строки, права 0660, владелец — allowed_uid:allowed_gid).
+socket_path = "/run/quietpc/control.sock"
+# Здесь хранятся state.json, settings.json и профили OpenRGB.
+state_dir = "/var/lib/quietpc"
+# UID/GID пользователя, которому разрешено слать команды (не root).
+allowed_uid = 1000
+allowed_gid = 1000
+# Как часто демон обновляет телеметрию, мс (500..30000).
+poll_interval_ms = 1000
+# Включать тихий режим автоматически после перезагрузки, если он был включён.
+# По умолчанию false: после ребута безопасной базой считается BIOS.
+resume_on_boot = false
+
+[fans]
+enabled = true
+# Пытаться загрузить драйверы hwmon, если каналы вентиляторов не найдены.
+probe_modules = true
+# Каждый элемент передаётся в modprobe как "модуль аргументы...".
+modules = [
+  "it87 ignore_resource_conflict=1",
+  "nct6775",
+  "nct6683",
+]
+poll_interval_ms = 2000
+# Максимальный шаг изменения ШИМ за тик (шкала 0..255, ~16 = 6 %).
+ramp_step = 16
+# Гистерезис: не снижать обороты, пока температура не упадёт на столько °C.
+hysteresis_c = 3.0
+# Минимальный ШИМ. CPU-вентилятор никогда не останавливается.
+cpu_min_pwm = 76   # ~30 %
+case_min_pwm = 64  # ~25 %
+gpu_min_pwm = 51   # ~20 %
+# Разрешить полную остановку вентилятора GPU при температуре <= 45 °C.
+allow_gpu_zero = true
+# Аварийные пороги: все вентиляторы на 100 %.
+emergency_cpu_c = 90.0
+emergency_gpu_c = 100.0
+# Пороги возврата управления прошивке (2 тика подряд).
+release_cpu_c = 95.0
+release_gpu_c = 105.0
+
+[rgb]
+enabled = true
+# null = автопоиск: config -> /usr/bin/openrgb -> PATH.
+binary = "/usr/bin/openrgb"
+# Отдельный конфиг OpenRGB, чтобы не трогать настройки пользователя.
+config_dir = "/var/lib/quietpc/openrgb"
+# Профиль, в который сохраняется исходная подсветка перед выключением.
+baseline_profile = "quietpc-before"
+# Таймаут одного вызова OpenRGB, секунды (5..120).
+timeout_secs = 25
+# Подстроки имён устройств, которые нельзя трогать (регистр не важен).
+exclude = []
+
+[power]
+enabled = true
+# Переключать PPD в power-saver (или governor в powersave).
+cpu = true
+# Переключать AMD GPU в low performance level.
+gpu = true

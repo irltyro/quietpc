@@ -1,0 +1,23 @@
+[Unit]
+Description=QuietPC super quiet mode daemon
+Documentation=file:///usr/share/doc/quietpc/README.md
+After=systemd-modules-load.service
+# Не блокируем сон/гибернацию: демон не является зависимостью sleep.target.
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/quietpc daemon
+Environment=QUIETPC_CONFIG=/etc/quietpc/config.toml
+RuntimeDirectory=quietpc
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=2
+# Даём демону время вернуть вентиляторы и RGB в исходное состояние.
+TimeoutStopSec=30
+KillMode=mixed
+Nice=-5
+IOSchedulingClass=best-effort
+IOSchedulingPriority=4
+
+[Install]
+WantedBy=multi-user.target

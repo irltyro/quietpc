@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=QuietPC
+Name[ru]=QuietPC — тихий режим
+Comment=Super quiet mode: RGB off, quiet fans, power saving
+Comment[ru]=Супер-тихий режим: подсветка выкл., тихие вентиляторы, энергосбережение
+Exec=quietpc tui
+Icon=preferences-system-power-management
+Terminal=true
+Categories=System;Settings;HardwareSettings;
+Keywords=quiet;fan;rgb;power;тихий;вентилятор;подсветка;
