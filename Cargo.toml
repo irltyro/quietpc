@@ -4,7 +4,12 @@ version = "0.1.0"
 edition = "2024"
 description = "Super quiet mode for Linux desktops: OpenRGB off, quiet fan curves, power saving"
 license = "MIT"
-repository = "https://example.invalid/quietpc"
+authors = ["irltyro"]
+repository = "https://github.com/irltyro/quietpc"
+documentation = "https://github.com/irltyro/quietpc/tree/main/docs"
+readme = "README.md"
+keywords = ["linux", "fan-control", "rgb", "power-management", "tui"]
+categories = ["hardware-support", "command-line-utilities", "system"]
 rust-version = "1.85"
 
 [dependencies]
