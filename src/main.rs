@@ -11,6 +11,7 @@ use quietpc::openrgb::{OpenRgb, find_binary, gui_or_server_running};
 use quietpc::protocol::{Request, Snapshot};
 use quietpc::state::boot_id;
 use quietpc::sysfs::Sysfs;
+use quietpc::ui::{Level, Tone, Ui, duration};
 use quietpc::{daemon, ipc, tui};
 
 #[derive(Parser, Debug)]
@@ -74,7 +75,12 @@ enum Commands {
 
 fn main() {
     if let Err(err) = run() {
-        eprintln!("quietpc: {err:#}");
+        let ui = Ui::stderr();
+        eprintln!(
+            "{} {}: {err:#}",
+            ui.icon(Level::Error),
+            ui.paint(Tone::Error, "quietpc")
+        );
         std::process::exit(1);
     }
 }
@@ -135,12 +141,14 @@ fn set_mode(config: &Config, on: bool, wait: bool, config_path: &Path) -> Result
     if wait {
         wait_for_state(config, on)?;
     } else {
+        let ui = Ui::stdout();
         println!(
-            "{}",
+            "{} {} принято; статус: quietpc status",
+            ui.icon(Level::Ok),
             if on {
-                "включение принято; статус: quietpc status"
+                "включение"
             } else {
-                "выключение принято; статус: quietpc status"
+                "выключение"
             }
         );
     }
@@ -161,7 +169,8 @@ fn wait_for_state(config: &Config, on: bool) -> Result<()> {
                 return Ok(());
             }
             if let Some(err) = &snapshot.last_error {
-                eprintln!("предупреждение: {err}");
+                let ui = Ui::stderr();
+                eprintln!("{} {err}", ui.icon(Level::Warn));
             }
         }
         if Instant::now() >= deadline {
@@ -192,141 +201,202 @@ fn print_status(config: &Config, json: bool) -> Result<()> {
 }
 
 fn print_status_value(snapshot: &Snapshot, full: bool) {
+    let ui = Ui::stdout();
+    if !full {
+        let state = if snapshot.active {
+            ui.paint(Tone::Ok, "включён")
+        } else {
+            ui.paint(Tone::Muted, "выключен")
+        };
+        println!(
+            "{} тихий режим {state} ({})",
+            ui.icon(Level::Ok),
+            ui.paint(Tone::Muted, &snapshot.phase)
+        );
+        return;
+    }
+
+    println!("{} {}", ui.paint(Tone::Accent, "▌"), ui.bold("QuietPC"));
     println!(
-        "Режим: {} ({})",
-        if snapshot.active {
-            "ВКЛ"
-        } else {
-            "ВЫКЛ"
-        },
-        snapshot.phase
+        "  {} {}  {}  {}",
+        ui.paint(Tone::Muted, "Режим       "),
+        ui.mode_badge(snapshot.active),
+        ui.paint(Tone::Text, &snapshot.phase),
+        ui.paint(
+            Tone::Muted,
+            format!("uptime {}", duration(snapshot.uptime_secs))
+        ),
     );
-    if full {
+    println!(
+        "  {}  CPU {}  GPU {}  NVMe {}  плата {}",
+        ui.paint(Tone::Muted, "Температуры "),
+        ui.temp(snapshot.temps.cpu_c),
+        ui.temp(snapshot.temps.gpu_c()),
+        ui.temp(snapshot.temps.nvme_c),
+        ui.temp(snapshot.temps.board_c),
+    );
+
+    println!();
+    println!("{}", ui.heading("Вентиляторы"));
+    if snapshot.channels.is_empty() {
         println!(
-            "Температуры: CPU {}  GPU {} / {}  NVMe {}  плата {}",
-            temp(snapshot.temps.cpu_c),
-            temp(snapshot.temps.gpu_edge_c),
-            temp(snapshot.temps.gpu_junction_c),
-            temp(snapshot.temps.nvme_c),
-            temp(snapshot.temps.board_c),
+            "  {} каналы не найдены; проверьте BIOS или `quietpc probe`",
+            ui.icon(Level::Warn)
         );
-        println!(
-            "RGB: {}  устройств: {}  профиль: {}",
-            if snapshot.rgb.off_applied {
-                "выключено"
-            } else if snapshot.rgb.pending {
-                "применяется"
+    } else {
+        for channel in &snapshot.channels {
+            let dot = if channel.released {
+                ui.paint(Tone::Error, "●")
+            } else if channel.enabled {
+                ui.paint(Tone::Ok, "●")
             } else {
-                "включено"
-            },
-            snapshot.rgb.devices.len(),
-            if snapshot.rgb.baseline_saved {
-                "сохранён"
-            } else {
-                "нет"
-            },
-        );
-        println!(
-            "Питание: PPD {}  governor {}  GPU {}",
-            snapshot.power.ppd_profile.as_deref().unwrap_or("—"),
-            snapshot.power.governor.as_deref().unwrap_or("—"),
-            snapshot.power.gpu_level.as_deref().unwrap_or("—"),
-        );
-        if snapshot.channels.is_empty() {
-            println!("Вентиляторы: каналы не найдены (BIOS)");
-        } else {
-            for channel in &snapshot.channels {
-                println!(
-                    "  {:<28} {:>4}%  {:>6} rpm  {:<5}  {}",
-                    channel.label,
-                    channel
-                        .pwm
-                        .map(|p| ((p as f32 / 2.55).round() as u8).to_string())
-                        .unwrap_or_else(|| "—".into()),
-                    channel
-                        .rpm
-                        .map(|r| r.to_string())
-                        .unwrap_or_else(|| "—".into()),
-                    channel.role,
-                    channel
-                        .temp_c
-                        .map(|t| format!("{t:.0}°C"))
-                        .unwrap_or_else(|| "—".into()),
-                );
-            }
+                ui.paint(Tone::Muted, "○")
+            };
+            let rpm = channel
+                .rpm
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "—".into());
+            println!(
+                "  {dot} {:<24} {} {:>6} rpm  {}  {}",
+                truncate(&channel.label, 24),
+                ui.pwm_bar(channel.pwm),
+                rpm,
+                ui.temp(channel.temp_c),
+                ui.paint(role_tone(&channel.role), &channel.role),
+            );
         }
     }
+
+    println!();
+    println!("{}", ui.heading("Подсистемы"));
+    let (rgb_state, rgb_tone) = if snapshot.rgb.off_applied {
+        ("выключено", Tone::Ok)
+    } else if snapshot.rgb.pending {
+        ("применяется", Tone::Accent)
+    } else {
+        ("включено", Tone::Text)
+    };
+    println!(
+        "  {} {} {} · устройств {} · профиль {}",
+        ui.paint(Tone::Muted, "RGB      "),
+        ui.paint(Tone::Ok, "●"),
+        ui.paint(rgb_tone, rgb_state),
+        snapshot.rgb.devices.len(),
+        if snapshot.rgb.baseline_saved {
+            ui.paint(Tone::Ok, "сохранён")
+        } else {
+            ui.paint(Tone::Warn, "нет")
+        },
+    );
+    println!(
+        "  {} PPD {} · governor {} · GPU {}",
+        ui.paint(Tone::Muted, "Питание  "),
+        snapshot.power.ppd_profile.as_deref().unwrap_or("—"),
+        snapshot.power.governor.as_deref().unwrap_or("—"),
+        snapshot.power.gpu_level.as_deref().unwrap_or("—"),
+    );
+
+    if let Some(err) = &snapshot.rgb.error {
+        println!("  {} RGB: {err}", ui.icon(Level::Warn));
+    }
+    if let Some(err) = &snapshot.power.error {
+        println!("  {} питание: {err}", ui.icon(Level::Warn));
+    }
     if let Some(err) = &snapshot.last_error {
-        println!("Последняя ошибка: {err}");
+        println!("  {} {err}", ui.icon(Level::Error));
     }
 }
 
-fn temp(value: Option<f32>) -> String {
-    value
-        .map(|v| format!("{v:.0}°C"))
-        .unwrap_or_else(|| "—".into())
+fn role_tone(role: &str) -> Tone {
+    match role {
+        "cpu" => Tone::Accent,
+        "gpu" => Tone::Warn,
+        "ignore" => Tone::Muted,
+        _ => Tone::Text,
+    }
+}
+
+fn truncate(value: &str, max: usize) -> String {
+    if value.chars().count() <= max {
+        return value.to_string();
+    }
+    let mut text: String = value.chars().take(max.saturating_sub(1)).collect();
+    text.push('…');
+    text
 }
 
 fn probe(config: &Config, load: bool, rgb: bool) -> Result<()> {
     if load && unsafe { libc::geteuid() } != 0 {
         bail!("--load требует root: sudo quietpc probe --load");
     }
+    let ui = Ui::stdout();
     let sysfs = Sysfs::new();
-    println!("QuietPC probe");
-    println!("  kernel boot_id: {}", boot_id());
-    println!("  сокет: {}", config.daemon.socket_path.display());
+    println!("{}", ui.heading("QuietPC probe"));
+    println!("{}", ui.kv("boot_id", boot_id()));
+    println!("{}", ui.kv("сокет", config.daemon.socket_path.display()));
+
     println!();
-    println!("hwmon:");
+    println!("{}", ui.heading("hwmon"));
     for path in sysfs.hwmon_paths() {
         let name = path.join("name").to_string_lossy().to_string();
         let name = sysfs
             .read_optional_string(&name)
             .unwrap_or_else(|| "?".into());
-        println!("  {}", path.display());
-        println!("    name: {name}");
+        println!(
+            "  {}  {}",
+            ui.paint(Tone::Accent, path.display()),
+            ui.bold(&name)
+        );
         for idx in 1..=16 {
             let pwm = format!("{}/pwm{idx}", path.display());
             if sysfs.exists(&pwm) {
                 let rpm = sysfs
                     .read_optional_u32(&format!("{}/fan{idx}_input", path.display()))
-                    .map(|v| format!("{v} rpm"))
+                    .map(|v| v.to_string())
                     .unwrap_or_else(|| "—".into());
-                let pwm_value = sysfs
-                    .read_optional_u32(&pwm)
-                    .map(|v| format!("{}%", ((v.min(255) as f32) / 2.55).round() as u8))
-                    .unwrap_or_else(|| "—".into());
+                let pwm_value = sysfs.read_optional_u32(&pwm).map(|v| v.min(255) as u8);
                 let enable = sysfs
                     .read_optional_u32(&format!("{}/pwm{idx}_enable", path.display()))
                     .map(|v| v.to_string())
                     .unwrap_or_else(|| "—".into());
-                println!("    pwm{idx}: {pwm_value}  fan: {rpm}  enable: {enable}");
+                println!(
+                    "    {:<6} {}  fan {:>6} rpm  enable {}",
+                    ui.paint(Tone::Muted, format!("pwm{idx}")),
+                    ui.pwm_bar(pwm_value),
+                    rpm,
+                    enable
+                );
             }
         }
     }
 
     let temps = read_temps(&sysfs);
     println!();
+    println!("{}", ui.heading("Температуры"));
     println!(
-        "Температуры: CPU {}  GPU {} / {}  NVMe {}  плата {}",
-        temp(temps.cpu_c),
-        temp(temps.gpu_edge_c),
-        temp(temps.gpu_junction_c),
-        temp(temps.nvme_c),
-        temp(temps.board_c),
+        "  CPU {}   GPU {} / {}   NVMe {}   плата {}",
+        ui.temp(temps.cpu_c),
+        ui.temp(temps.gpu_edge_c),
+        ui.temp(temps.gpu_junction_c),
+        ui.temp(temps.nvme_c),
+        ui.temp(temps.board_c),
     );
 
     let settings = Settings::default();
     // With --load the constructor already probes missing motherboard drivers.
     let fans = FanManager::new(sysfs.clone(), &config.fans, &settings, load);
     println!();
-    println!("Каналы вентиляторов ({}):", fans.channels().len());
+    println!(
+        "{}",
+        ui.heading(format!("Каналы вентиляторов ({})", fans.channels().len()))
+    );
     for channel in fans.channels() {
         let rpm = channel
             .fan_index
             .and_then(|idx| {
                 sysfs.read_optional_u32(&format!("{}/fan{idx}_input", channel.hwmon_rel))
             })
-            .map(|v| format!("{v} rpm"))
+            .map(|v| v.to_string())
             .unwrap_or_else(|| "—".into());
         let mode = if channel.mode_supported {
             sysfs
@@ -339,32 +409,53 @@ fn probe(config: &Config, load: bool, rgb: bool) -> Result<()> {
         } else {
             "PWM*"
         };
+        let dot = if channel.enabled {
+            ui.paint(Tone::Ok, "●")
+        } else {
+            ui.paint(Tone::Muted, "○")
+        };
         println!(
-            "  {:<28} id={:<18} role={:<5} enabled={}  mode={:<4} {}",
-            channel.label,
+            "  {dot} {:<26} {:<18} role {:<5} {}  mode {:<4} {:>6} rpm",
+            truncate(&channel.label, 26),
             channel.id,
-            channel.role.as_str(),
-            channel.enabled,
-            mode,
+            ui.paint(role_tone(channel.role.as_str()), channel.role.as_str()),
+            if channel.enabled {
+                ui.paint(Tone::Ok, "вкл")
+            } else {
+                ui.paint(Tone::Muted, "выкл")
+            },
+            ui.paint(if mode == "DC" { Tone::Warn } else { Tone::Text }, mode),
             rpm
         );
     }
     if !fans.loaded_modules().is_empty() {
-        println!("  загружены модули: {}", fans.loaded_modules().join(", "));
+        println!(
+            "  {} {}",
+            ui.paint(Tone::Muted, "модули:"),
+            fans.loaded_modules().join(", ")
+        );
     }
     if let Some(err) = fans.last_error() {
-        println!("  замечание: {err}");
+        println!("  {} {err}", ui.icon(Level::Warn));
     }
 
     if rgb {
         println!();
-        println!("RGB-устройства (может конфликтовать с запущенным GUI):");
+        println!("{}", ui.heading("RGB-устройства"));
+        println!(
+            "  {}",
+            ui.paint(Tone::Muted, "может конфликтовать с запущенным OpenRGB GUI")
+        );
         if let Some(proc) = gui_or_server_running() {
-            println!("  открыт OpenRGB: {proc}; сначала закройте его");
+            println!(
+                "  {} открыт OpenRGB: {proc}; сначала закройте его",
+                ui.icon(Level::Warn)
+            );
         }
         let binary = find_binary(config.rgb.binary.as_deref());
         println!(
-            "  openrgb: {}",
+            "  {} {}",
+            ui.paint(Tone::Muted, "openrgb:"),
             binary
                 .as_ref()
                 .map(|p| p.display().to_string())
@@ -376,10 +467,15 @@ fn probe(config: &Config, load: bool, rgb: bool) -> Result<()> {
             match openrgb.list_devices() {
                 Ok(devices) => {
                     for device in devices {
-                        println!("  {}: {}", device.index, device.name);
+                        println!(
+                            "    {} {}: {}",
+                            ui.paint(Tone::Ok, "●"),
+                            device.index,
+                            device.name
+                        );
                     }
                 }
-                Err(err) => println!("  ошибка: {err}"),
+                Err(err) => println!("  {} {err}", ui.icon(Level::Error)),
             }
         }
     }
@@ -387,76 +483,115 @@ fn probe(config: &Config, load: bool, rgb: bool) -> Result<()> {
 }
 
 fn doctor(config: &Config, config_path: &Path) -> Result<()> {
+    let ui = Ui::stdout();
     let mut problems = 0;
-    println!("QuietPC doctor");
-    println!("  конфиг: {}", config_path.display());
+    println!("{}", ui.heading("QuietPC doctor"));
+    println!("{}", ui.kv("конфиг", config_path.display()));
     if config_path.exists() {
-        println!("  конфиг существует: да");
+        println!("  {} конфиг существует", ui.mark(true));
     } else {
-        println!("  конфиг существует: нет (будут значения по умолчанию)");
+        println!(
+            "  {} конфиг не найден — будут значения по умолчанию",
+            ui.icon(Level::Warn)
+        );
     }
-    println!("  сокет: {}", config.daemon.socket_path.display());
+    println!("{}", ui.kv("сокет", config.daemon.socket_path.display()));
     match fetch_status(config) {
-        Ok(snapshot) => {
-            println!(
-                "  демон: активен, режим {}, фаза {}",
-                if snapshot.active {
-                    "ВКЛ"
-                } else {
-                    "ВЫКЛ"
-                },
-                snapshot.phase
-            );
-        }
+        Ok(snapshot) => println!(
+            "  {} демон активен · режим {} · фаза {}",
+            ui.mark(true),
+            ui.mode_badge(snapshot.active),
+            ui.paint(Tone::Muted, &snapshot.phase)
+        ),
         Err(err) => {
             problems += 1;
-            println!("  демон: НЕДОСТУПЕН ({err})");
+            println!("  {} демон недоступен: {err}", ui.icon(Level::Error));
         }
     }
 
+    println!();
+    println!("{}", ui.heading("Железо"));
     let sysfs = Sysfs::new();
     let names: Vec<String> = sysfs
         .hwmon_paths()
         .iter()
         .filter_map(|p| sysfs.read_optional_string(&format!("{}/name", p.display())))
         .collect();
-    println!("  hwmon: {}", names.join(", "));
+    if names.is_empty() {
+        println!("  {} hwmon: не найдены", ui.icon(Level::Warn));
+    } else {
+        println!("  {} hwmon: {}", ui.mark(true), names.join(", "));
+    }
     if !names
         .iter()
         .any(|n| n.contains("it87") || n.contains("nct"))
     {
         problems += 1;
-        println!("  вентиляторы материнки: не найдены (запустите sudo quietpc probe --load)");
+        println!(
+            "  {} вентиляторы материнки не найдены: sudo quietpc probe --load",
+            ui.icon(Level::Error)
+        );
+    } else {
+        println!(
+            "  {} контроллер вентиляторов материнки найден",
+            ui.mark(true)
+        );
     }
 
+    println!();
+    println!("{}", ui.heading("Конфликты"));
+    let mut conflicts = 0;
     for service in ["fancontrol", "coolercontrol", "tlp", "tuned"] {
         if service_active(service) {
-            println!("  конфликт: сервис {service} активен");
+            conflicts += 1;
+            println!("  {} сервис {service} активен", ui.icon(Level::Warn));
         }
+    }
+    if conflicts == 0 {
+        println!("  {} других сервисов управления не найдено", ui.mark(true));
     }
     if let Some(proc) = gui_or_server_running() {
         problems += 1;
-        println!("  конфликт: OpenRGB уже запущен ({proc})");
+        println!("  {} OpenRGB уже запущен ({proc})", ui.icon(Level::Warn));
     } else {
-        println!("  OpenRGB GUI/server: не запущен");
+        println!("  {} OpenRGB GUI/server не запущен", ui.mark(true));
     }
     match ppd_profile() {
-        Some(profile) => println!("  PPD: активен, профиль {profile}"),
-        None => println!("  PPD: не найден (будет прямой governor)"),
+        Some(profile) => println!("  {} PPD активен, профиль {profile}", ui.mark(true)),
+        None => println!(
+            "  {} PPD не найден (будет прямой governor)",
+            ui.icon(Level::Warn)
+        ),
     }
     if let Some(binary) = find_binary(config.rgb.binary.as_deref()) {
-        println!("  openrgb: {}", binary.display());
+        println!("  {} openrgb: {}", ui.mark(true), binary.display());
     } else {
         problems += 1;
-        println!("  openrgb: НЕ НАЙДЕН");
+        println!("  {} openrgb не найден", ui.icon(Level::Error));
     }
-    let _ = Command::new("systemctl")
-        .args(["is-active", "--quiet", "quietpc"])
-        .status();
+    println!(
+        "  {} сервис quietpc: {}",
+        ui.mark(service_active("quietpc")),
+        if service_active("quietpc") {
+            "активен"
+        } else {
+            "не активен"
+        }
+    );
+
+    println!();
     if problems == 0 {
-        println!("Итог: проблем не найдено.");
+        println!(
+            "{} {}",
+            ui.icon(Level::Ok),
+            ui.paint(Tone::Ok, "проблем не найдено")
+        );
     } else {
-        println!("Итог: замечаний: {problems}.");
+        println!(
+            "{} {}",
+            ui.icon(Level::Warn),
+            ui.paint(Tone::Warn, format!("замечаний: {problems}"))
+        );
     }
     Ok(())
 }

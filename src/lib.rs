@@ -8,3 +8,4 @@ pub mod protocol;
 pub mod state;
 pub mod sysfs;
 pub mod tui;
+pub mod ui;
