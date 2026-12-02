@@ -4,7 +4,7 @@ use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wait_timeout::ChildExt;
 
 use crate::config::RgbConfig;
@@ -267,8 +267,29 @@ pub fn find_binary(configured: Option<&Path>) -> Option<PathBuf> {
 
 /// Any running OpenRGB GUI/server can fight us for USB/HID access.
 pub fn gui_or_server_running() -> Option<String> {
+    gui_or_server_processes()
+        .first()
+        .map(OpenRgbProcess::description)
+}
+
+#[derive(Debug, Clone)]
+pub struct OpenRgbProcess {
+    pub pid: u32,
+    pub argv: Vec<String>,
+}
+
+impl OpenRgbProcess {
+    pub fn description(&self) -> String {
+        format!("pid {} ({})", self.pid, self.argv.join(" "))
+    }
+}
+
+pub fn gui_or_server_processes() -> Vec<OpenRgbProcess> {
     let self_pid = std::process::id();
-    let entries = fs::read_dir("/proc").ok()?;
+    let mut found = Vec::new();
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return found;
+    };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
@@ -289,30 +310,98 @@ pub fn gui_or_server_running() -> Option<String> {
             .filter(|s| !s.is_empty())
             .map(|s| String::from_utf8_lossy(s).to_string())
             .collect();
-        let Some(exe) = argv.first() else { continue };
-        let base = Path::new(exe)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("");
-        if !base.contains("openrgb") {
-            continue;
-        }
-        // Ignore our own short-lived CLI probes: they finish before we take the lock.
-        let looks_like_gui = argv
-            .iter()
-            .any(|a| a == "--gui" || a == "--startminimized" || a == "--server");
-        let no_action = argv.iter().skip(1).all(|a| {
-            a.starts_with("--config")
-                || a.starts_with("--noautoconnect")
-                || a.starts_with("--loglevel")
-                || a == "1"
-                || a == "-l"
-        });
-        if looks_like_gui || (no_action && argv.len() == 1) {
-            return Some(format!("pid {} ({})", pid, argv.join(" ")));
+        if is_openrgb_gui(&argv) {
+            found.push(OpenRgbProcess { pid, argv });
         }
     }
-    None
+    found.sort_by_key(|process| process.pid);
+    found
+}
+
+/// True for an OpenRGB GUI/server, false for our own short-lived CLI calls.
+fn is_openrgb_gui(argv: &[String]) -> bool {
+    let Some(exe) = argv.first() else {
+        return false;
+    };
+    let base = Path::new(exe)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let flatpak_openrgb = base == "flatpak"
+        && argv
+            .iter()
+            .skip(1)
+            .any(|arg| arg.to_lowercase().contains("org.openrgb"));
+    if !base.contains("openrgb") && !flatpak_openrgb {
+        return false;
+    }
+    // Our own calls always carry an action (`-l`, `-d`, `-sp`, `-p`, ...).
+    // A bare binary or an explicit GUI/server flag is the long-running process.
+    flatpak_openrgb
+        || argv.len() == 1
+        || argv
+            .iter()
+            .any(|a| a == "--gui" || a == "--startminimized" || a == "--server")
+}
+
+/// Ask a running OpenRGB GUI/server to exit, then force it if it does not.
+///
+/// Returns the number of processes that were signalled. Used when quiet mode is
+/// enabled: the user should not have to close OpenRGB by hand.
+pub fn stop_openrgb_gui(timeout: Duration) -> Result<usize> {
+    let processes = gui_or_server_processes();
+    if processes.is_empty() {
+        return Ok(0);
+    }
+
+    for process in &processes {
+        signal(process.pid, libc::SIGTERM);
+    }
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if processes.iter().all(|process| !pid_alive(process.pid)) {
+            return Ok(processes.len());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    for process in &processes {
+        if pid_alive(process.pid) {
+            signal(process.pid, libc::SIGKILL);
+        }
+    }
+    std::thread::sleep(Duration::from_millis(200));
+
+    let survivors: Vec<u32> = processes
+        .iter()
+        .filter(|process| pid_alive(process.pid))
+        .map(|process| process.pid)
+        .collect();
+    if survivors.is_empty() {
+        Ok(processes.len())
+    } else {
+        bail!("процессы OpenRGB не завершились: {survivors:?}")
+    }
+}
+
+fn signal(pid: u32, sig: libc::c_int) {
+    // The process may have exited between enumeration and the signal; ESRCH is
+    // expected and harmless.
+    unsafe {
+        libc::kill(pid as libc::pid_t, sig);
+    }
+}
+
+fn pid_alive(pid: u32) -> bool {
+    // A zombie still has /proc/<pid>, but no longer runs; treat it as gone.
+    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => match stat.rsplit_once(") ") {
+            Some((_, rest)) => !rest.starts_with('Z'),
+            None => true,
+        },
+        Err(_) => false,
+    }
 }
 
 pub struct FileLock {
@@ -368,5 +457,35 @@ mod tests {
     fn exclusion_is_substring_case_insensitive() {
         assert!(is_excluded("BIGA-KB75 Keyboard", &["keyboard".into()]));
         assert!(!is_excluded("JGINYUE ARGB", &["keyboard".into()]));
+    }
+
+    fn argv(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn detects_gui_but_not_our_cli_calls() {
+        assert!(is_openrgb_gui(&argv(&["openrgb"])));
+        assert!(is_openrgb_gui(&argv(&["/usr/bin/OpenRGB", "--gui"])));
+        assert!(is_openrgb_gui(&argv(&["openrgb", "--startminimized"])));
+        assert!(is_openrgb_gui(&argv(&["openrgb", "--server"])));
+        assert!(is_openrgb_gui(&argv(&[
+            "flatpak",
+            "run",
+            "org.openrgb.OpenRGB"
+        ])));
+
+        // The daemon's own short-lived calls must never be killed.
+        assert!(!is_openrgb_gui(&argv(&[
+            "openrgb",
+            "--config",
+            "/var/lib/quietpc/openrgb",
+            "--noautoconnect",
+            "--loglevel",
+            "1",
+            "-l",
+        ])));
+        assert!(!is_openrgb_gui(&argv(&["openrgb", "-d", "0", "-m", "Off"])));
+        assert!(!is_openrgb_gui(&argv(&["/usr/bin/sensors"])));
     }
 }

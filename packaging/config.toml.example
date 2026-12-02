@@ -55,6 +55,8 @@ config_dir = "/var/lib/quietpc/openrgb"
 baseline_profile = "quietpc-before"
 # Таймаут одного вызова OpenRGB, секунды (5..120).
 timeout_secs = 25
+# Закрывать запущенный OpenRGB GUI/server при включении тихого режима.
+kill_running = true
 # Подстроки имён устройств, которые нельзя трогать (регистр не важен).
 exclude = []
 

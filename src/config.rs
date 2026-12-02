@@ -132,6 +132,9 @@ pub struct RgbConfig {
     pub config_dir: PathBuf,
     pub baseline_profile: String,
     pub timeout_secs: u64,
+    /// Close a running OpenRGB GUI/server before taking over the devices.
+    /// Enabled by default so enabling quiet mode needs no manual step.
+    pub kill_running: bool,
     /// Device name substrings that must not be touched.
     pub exclude: Vec<String>,
 }
@@ -144,6 +147,7 @@ impl Default for RgbConfig {
             config_dir: PathBuf::from(DEFAULT_STATE_DIR).join("openrgb"),
             baseline_profile: "quietpc-before".to_string(),
             timeout_secs: 25,
+            kill_running: true,
             exclude: Vec::new(),
         }
     }

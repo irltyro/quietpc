@@ -14,7 +14,7 @@ use chrono::Local;
 use crate::config::{FanMode, Settings};
 use crate::hardware::{FanManager, Temps};
 use crate::ipc;
-use crate::openrgb::gui_or_server_running;
+use crate::openrgb::{gui_or_server_running, stop_openrgb_gui};
 use crate::power::PowerManager;
 use crate::protocol::{
     ChannelSnapshot, LogEntry, PROTOCOL_VERSION, PowerSnapshot, Response, RgbSnapshot, Snapshot,
@@ -379,14 +379,41 @@ impl Controller {
         self.queue_rgb_baseline();
     }
 
+    /// Make sure no OpenRGB GUI/server holds the devices before we start.
+    ///
+    /// A running OpenRGB has the controller open and our CLI calls would fight
+    /// it, so quiet mode closes it automatically. `rgb.kill_running = false`
+    /// restores the old behaviour (skip RGB with an explanation).
+    fn prepare_rgb(&mut self) -> bool {
+        let Some(proc) = gui_or_server_running() else {
+            return true;
+        };
+        if !self.config.rgb.kill_running {
+            self.rgb_error = Some(format!(
+                "OpenRGB уже запущен ({proc}); закройте GUI и повторите"
+            ));
+            return false;
+        }
+        self.log("info", format!("закрываю запущенный OpenRGB ({proc})"));
+        match stop_openrgb_gui(Duration::from_secs(3)) {
+            Ok(count) => {
+                self.rgb_error = None;
+                self.log("info", format!("OpenRGB закрыт (процессов: {count})"));
+                true
+            }
+            Err(err) => {
+                self.rgb_error = Some(format!("не удалось закрыть OpenRGB: {err}"));
+                self.log("warn", format!("не удалось закрыть OpenRGB: {err}"));
+                false
+            }
+        }
+    }
+
     fn queue_rgb_baseline(&mut self) {
         if self.rgb_pending.is_some() {
             return;
         }
-        if let Some(proc) = gui_or_server_running() {
-            self.rgb_error = Some(format!(
-                "OpenRGB уже запущен ({proc}); закройте GUI и повторите"
-            ));
+        if !self.prepare_rgb() {
             return;
         }
         let profile = self.config.rgb.baseline_profile.clone();
@@ -400,10 +427,7 @@ impl Controller {
         if self.rgb_pending.is_some() {
             return;
         }
-        if let Some(proc) = gui_or_server_running() {
-            self.rgb_error = Some(format!(
-                "OpenRGB уже запущен ({proc}); закройте GUI и повторите"
-            ));
+        if !self.prepare_rgb() {
             self.rgb_retry_at = Some(Instant::now() + Duration::from_secs(60));
             return;
         }
